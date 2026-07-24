@@ -1,0 +1,39 @@
+[package]
+name = "com-monitor"
+version = "0.1.0"
+edition = "2024"
+description = "KMDF Ports-class upper filter for dynamically observing serial-port traffic"
+authors = ["laolaolulu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata.wdk.driver-model]
+driver-type = "KMDF"
+kmdf-version-major = 1
+target-kmdf-version-minor = 33
+
+[lib]
+crate-type = ["cdylib"]
+
+[build-dependencies]
+wdk-build = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
+
+[dependencies]
+paste = "1.0.15"
+wdk = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
+wdk-panic = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
+wdk-sys = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
+
+[profile.dev]
+lto = true
+panic = "abort"
+
+[profile.release]
+lto = true
+panic = "abort"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
