@@ -1,18 +1,20 @@
 using SerialPort.Monitor;
 
+var portName = args.Length == 0 ? "COM3" : args[0].ToUpperInvariant();
+
 try
 {
     await using var monitor = await SerialPortMonitor.InitializeAsync();
-    monitor.AddPort("COM3");
+    monitor.AddPort(portName);
 
     Console.WriteLine(
         $"ABI {monitor.Version.AbiVersion}; restart recommended: " +
         monitor.DeviceRestartRecommended);
 
     while (!monitor.QueryPorts().Any(
-               port => port.Name == "COM3" && port.Present && port.Monitoring))
+               port => port.Name == portName && port.Present && port.Monitoring))
     {
-        Console.WriteLine("Waiting for COM3 to attach...");
+        Console.WriteLine($"Waiting for {portName} to attach...");
         await Task.Delay(500);
     }
 

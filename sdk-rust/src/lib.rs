@@ -512,6 +512,17 @@ fn upper_filters_contains_service() -> Result<bool> {
 fn ensure_service_running(timeout: Duration) -> Result<bool> {
     let manager = ScHandle::manager()?;
     let name = wide(SERVICE_NAME);
+    let query_raw =
+        unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
+    if query_raw.is_null() {
+        return Err(Error::last(ErrorKind::ServiceStartFailed, "OpenServiceW"));
+    }
+    let query_handle = ScHandle(query_raw);
+    if query_service(query_handle.0)?.dwCurrentState == SERVICE_RUNNING {
+        return Ok(false);
+    }
+    drop(query_handle);
+
     let raw = unsafe {
         OpenServiceW(
             manager.0,

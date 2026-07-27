@@ -17,7 +17,7 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
     private const string DevicePath = @"\\.\com-monitor";
     private const string ClassKey =
         @"SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}";
-    private readonly SafeFileHandle _handle;
+    private readonly SafeFileHandle _controlHandle;
     private readonly FileStream _stream;
     private readonly int _readBufferSize;
     private List<MonitorEvent> _pendingEvents = [];
@@ -29,15 +29,16 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
     public bool DeviceRestartRecommended { get; }
 
     private SerialPortMonitor(
-        SafeFileHandle handle,
+        SafeFileHandle controlHandle,
+        SafeFileHandle readHandle,
         DriverVersion version,
         bool installedNow,
         bool serviceStartedNow,
         bool deviceRestartRecommended,
         int readBufferSize)
     {
-        _handle = handle;
-        _stream = new FileStream(handle, FileAccess.ReadWrite, readBufferSize, isAsync: true);
+        _controlHandle = controlHandle;
+        _stream = new FileStream(readHandle, FileAccess.ReadWrite, readBufferSize, isAsync: true);
         Version = version;
         InstalledNow = installedNow;
         ServiceStartedNow = serviceStartedNow;
@@ -54,12 +55,15 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
         if (options.ReadBufferSize < NativeConstants.EventHeaderSize)
             throw new ArgumentOutOfRangeException(nameof(options.ReadBufferSize));
 
-        using var mutex = new Mutex(false, @"Global\SerialPort.Monitor.Initialize");
+        using var semaphore = new Semaphore(
+            initialCount: 1,
+            maximumCount: 1,
+            name: @"Global\SerialPort.Monitor.Initialize");
         var entered = false;
         try
         {
-            entered = await WaitMutexAsync(
-                mutex, options.InitializationTimeout, cancellationToken).ConfigureAwait(false);
+            entered = await WaitSemaphoreAsync(
+                semaphore, options.InitializationTimeout, cancellationToken).ConfigureAwait(false);
             if (!entered)
                 throw new TimeoutException("Timed out waiting for SDK initialization lock.");
 
@@ -90,18 +94,18 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
             }
 
             var serviceStartedNow = EnsureServiceRunning(options.ServiceStartTimeout);
-            var handle = NativeMethods.CreateFile(
+            var controlHandle = NativeMethods.CreateFile(
                 DevicePath,
                 NativeConstants.GenericRead | NativeConstants.GenericWrite,
                 NativeConstants.FileShareRead | NativeConstants.FileShareWrite,
                 0,
                 NativeConstants.OpenExisting,
-                NativeConstants.FileFlagOverlapped,
+                0,
                 0);
-            if (handle.IsInvalid)
+            if (controlHandle.IsInvalid)
             {
                 var error = Marshal.GetLastWin32Error();
-                handle.Dispose();
+                controlHandle.Dispose();
                 throw new MonitorException(
                     MonitorErrorKind.DeviceOpenFailed,
                     new Win32Exception(error).Message,
@@ -110,27 +114,45 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
 
             try
             {
-                var version = QueryVersion(handle);
+                var version = QueryVersion(controlHandle);
                 if (version.AbiVersion != NativeConstants.AbiVersion ||
                     version.EventHeaderSize != NativeConstants.EventHeaderSize)
                     throw new MonitorException(
                         MonitorErrorKind.AbiMismatch,
                         $"Driver ABI {version.AbiVersion}/{version.EventHeaderSize} is incompatible.");
 
+                var readHandle = NativeMethods.CreateFile(
+                    DevicePath,
+                    NativeConstants.GenericRead | NativeConstants.GenericWrite,
+                    NativeConstants.FileShareRead | NativeConstants.FileShareWrite,
+                    0,
+                    NativeConstants.OpenExisting,
+                    NativeConstants.FileFlagOverlapped,
+                    0);
+                if (readHandle.IsInvalid)
+                {
+                    var error = Marshal.GetLastWin32Error();
+                    readHandle.Dispose();
+                    throw new MonitorException(
+                        MonitorErrorKind.DeviceOpenFailed,
+                        new Win32Exception(error).Message,
+                        error);
+                }
+
                 return new SerialPortMonitor(
-                    handle, version, installedNow, serviceStartedNow,
+                    controlHandle, readHandle, version, installedNow, serviceStartedNow,
                     installedNow, options.ReadBufferSize);
             }
             catch
             {
-                handle.Dispose();
+                controlHandle.Dispose();
                 throw;
             }
         }
         finally
         {
             if (entered)
-                mutex.ReleaseMutex();
+                semaphore.Release();
         }
     }
 
@@ -235,7 +257,7 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
 
     private unsafe void Ioctl(
         uint code, void* input, uint inputSize, void* output, uint outputSize) =>
-        Ioctl(_handle, code, input, inputSize, output, outputSize);
+        Ioctl(_controlHandle, code, input, inputSize, output, outputSize);
 
     private static unsafe void Ioctl(
         SafeFileHandle handle,
@@ -245,18 +267,11 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
         void* output,
         uint outputSize)
     {
-        using var wait = new EventWaitHandle(false, EventResetMode.ManualReset);
-        var overlapped = new NativeOverlapped { EventHandle = wait.SafeWaitHandle.DangerousGetHandle() };
         if (!NativeMethods.DeviceIoControl(
-                handle, code, input, inputSize, output, outputSize, out var returned, &overlapped))
+                handle, code, input, inputSize, output, outputSize, out _, null))
         {
             var error = Marshal.GetLastWin32Error();
-            if (error != NativeConstants.ErrorIoPending ||
-                !NativeMethods.GetOverlappedResult(handle, &overlapped, out returned, true))
-                throw new Win32Exception(
-                    error == NativeConstants.ErrorIoPending
-                        ? Marshal.GetLastWin32Error()
-                        : error);
+            throw new Win32Exception(error);
         }
     }
 
@@ -266,6 +281,15 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
             null, null, NativeConstants.ScManagerConnect);
         if (manager.IsInvalid)
             ThrowServiceError("OpenSCManager");
+        using (var queryService = NativeMethods.OpenService(
+                   manager, ServiceName, NativeConstants.ServiceQueryStatus))
+        {
+            if (queryService.IsInvalid)
+                ThrowServiceError("OpenService");
+            if (QueryService(queryService).CurrentState == NativeConstants.ServiceRunning)
+                return false;
+        }
+
         using var service = NativeMethods.OpenService(
             manager, ServiceName,
             NativeConstants.ServiceQueryStatus | NativeConstants.ServiceStart);
@@ -423,14 +447,12 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
         return directory;
     }
 
-    private static async Task<bool> WaitMutexAsync(
-        Mutex mutex, TimeSpan timeout, CancellationToken cancellationToken)
+    private static async Task<bool> WaitSemaphoreAsync(
+        Semaphore semaphore, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        return await Task.Run(() =>
-        {
-            try { return mutex.WaitOne(timeout); }
-            catch (AbandonedMutexException) { return true; }
-        }, cancellationToken).ConfigureAwait(false);
+        return await Task.Run(
+            () => semaphore.WaitOne(timeout),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static void ValidatePlatform()
@@ -451,12 +473,18 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
             _stream.Dispose();
+            _controlHandle.Dispose();
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
             await _stream.DisposeAsync().ConfigureAwait(false);
+            _controlHandle.Dispose();
+        }
     }
 }
