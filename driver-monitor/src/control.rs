@@ -7,10 +7,11 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use wdk::{nt_success, println};
 use wdk_sys::{
     _WDF_DEVICE_IO_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE,
-    NTSTATUS, PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_CANCELLED, STATUS_INVALID_DEVICE_REQUEST,
-    STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES, STATUS_SUCCESS, UNICODE_STRING,
-    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFDEVICE, WDFDRIVER,
-    WDFFILEOBJECT, WDFOBJECT, WDFQUEUE, WDFREQUEST, call_unsafe_wdf_function_binding,
+    NTSTATUS, PCUNICODE_STRING, PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_CANCELLED,
+    STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES,
+    STATUS_SUCCESS, UNICODE_STRING, WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG,
+    WDF_NO_OBJECT_ATTRIBUTES, WDFDEVICE, WDFDRIVER, WDFFILEOBJECT, WDFOBJECT, WDFQUEUE, WDFREQUEST,
+    call_unsafe_wdf_function_binding,
 };
 
 use crate::abi::{
@@ -21,14 +22,14 @@ use crate::abi::{
 use crate::ring::EVENT_RING;
 use crate::wdf_compat::ObjectAttributes;
 use crate::wdf_context::context_type_info;
-use crate::{complete_request, get_client_context};
+use crate::{complete_request, get_client_context, record_init_status};
 
 crate::wdf_size_const!(WDF_IO_QUEUE_CONFIG_SIZE, WDF_IO_QUEUE_CONFIG);
 crate::wdf_size_const!(WDF_FILEOBJECT_CONFIG_SIZE, WDF_FILEOBJECT_CONFIG);
 
 static PENDING_READ_QUEUE: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 
-pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
+pub unsafe fn create(driver: WDFDRIVER, registry_path: PCUNICODE_STRING) -> NTSTATUS {
     let sddl_text = wide_null("D:P(A;;GA;;;SY)(A;;GA;;;BA)");
     let mut sddl = unicode_string(&sddl_text);
 
@@ -37,6 +38,7 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
         call_unsafe_wdf_function_binding!(WdfControlDeviceInitAllocate, driver, &mut sddl)
     };
     if device_init.is_null() {
+        record_init_status(registry_path, 31, wdk_sys::STATUS_INSUFFICIENT_RESOURCES);
         return wdk_sys::STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -49,6 +51,7 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
     if !nt_success(status) {
         // SAFETY: WdfDeviceCreate has not consumed device_init.
         unsafe { call_unsafe_wdf_function_binding!(WdfDeviceInitFree, device_init) };
+        record_init_status(registry_path, 32, status);
         return status;
     }
 
@@ -91,6 +94,7 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
         )
     };
     if !nt_success(status) {
+        record_init_status(registry_path, 33, status);
         return status;
     }
 
@@ -101,12 +105,14 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
         call_unsafe_wdf_function_binding!(WdfDeviceCreateSymbolicLink, device, &mut link)
     };
     if !nt_success(status) {
+        record_init_status(registry_path, 34, status);
         return status;
     }
 
     // SAFETY: Queue creation uses the live control device.
     let status = unsafe { create_queues(device) };
     if !nt_success(status) {
+        record_init_status(registry_path, 35, status);
         return status;
     }
 
@@ -321,11 +327,14 @@ unsafe fn ioctl_query_ports(request: WDFREQUEST, output_size: usize) {
             return;
         }
     };
-    let mut list = PortList::empty();
-    // SAFETY: Ring initialization completed before control creation.
-    unsafe { EVENT_RING.query_ports(&mut list) };
-    // SAFETY: Output was validated for one PortList.
-    unsafe { output.cast::<PortList>().write(list) };
+    let list = output.cast::<PortList>();
+    // SAFETY: KMDF returned a writable buffered-I/O region of at least one
+    // PortList. Initialize it in place so the 17 KiB structure is never
+    // materialized on the small kernel stack.
+    unsafe {
+        list.cast::<u8>().write_bytes(0, size_of::<PortList>());
+        EVENT_RING.query_ports(&mut *list);
+    }
     complete_request(request, STATUS_SUCCESS, size_of::<PortList>());
 }
 

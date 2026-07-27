@@ -1,6 +1,6 @@
 # com-monitor
 
-`com-monitor` 是一个 Rust/KMDF 1.33 编写的 **Ports 类全局 Upper Filter**。它随
+`com-monitor` 是一个 Rust/KMDF 1.25 编写的 **Ports 类全局 Upper Filter**。它随
 COM 设备即插即用自动附加，但默认监控名单为空，因此未配置的 COM、LPT 和未知
 Ports 设备只做透明异步转发。
 
@@ -118,12 +118,21 @@ PFX 使用项目约定密码；该证书只能用于测试环境，请勿提交�
 C:\SerialPortHelper\driver-installer\install.ps1
 ```
 
-安装脚本通过 INF 安装 KMDF 内核服务，再把 `com-monitor` 追加到 Ports 类的
-`UpperFilters` `REG_MULTI_SZ`，不会覆盖现有过滤器。最后需要重启 Windows；如果
+安装脚本通过 INF 安装 KMDF 内核服务，再使用
+`SetupDiOpenClassRegKey + SetupInstallFromInfSection(SPINST_REGISTRY)`，以 Ports
+class key 作为 `RelativeKeyRoot` 应用 INF 中的 `HKR UpperFilters` AddReg 段。
+`FLG_ADDREG_APPEND` 不会覆盖现有过滤器。最后需要重启 Windows；如果
 当前所有串口都允许暂时断开，也可显式执行：
 
 ```powershell
 C:\SerialPortHelper\driver-installer\install.ps1 -RestartPorts
+```
+
+部分 Windows 版本不支持 `pnputil /restart-device /class Ports`。本项目改为枚举
+每个 present Ports 设备并按实例 ID 重启，也可单独运行：
+
+```powershell
+C:\SerialPortHelper\driver-installer\restart-ports.ps1
 ```
 
 卸载时先从类过滤器列表删除，再重启端口或 Windows：
@@ -137,6 +146,10 @@ C:\SerialPortHelper\driver-installer\uninstall.ps1 -DeleteService
 安装脚本会同时检查服务项和 Ports 类 `UpperFilters`。如果已经安装，它会询问是否
 重新安装；确认后按“卸载 → 安装”的顺序执行。自动化环境可使用
 `-ForceReinstall` 跳过询问。
+
+安装器还会根据本机 `Wdf01000` runtime 补齐
+`Services\com-monitor\Parameters\Wdf`。这是为兼容部分不会为 primitive driver
+落实 `.Wdf` companion section 的 Windows 安装路径。
 
 安装开始前还会查询当前启动的 Code Integrity 状态。如果尚未处于 Test Signing，
 脚本会询问是否执行 `bcdedit /set testsigning on` 并重启；确认后不会继续做半套

@@ -40,9 +40,21 @@ ServiceType    = 1
 StartType      = 3
 ErrorControl   = 1
 ServiceBinary  = %13%\com_monitor.sys
+AddReg         = ComMonitor.Service.WdfBinding
+
+; Fallback for primitive-driver installation paths that do not materialize
+; the companion .Wdf section. The installer fills in the runtime major/minor.
+[ComMonitor.Service.WdfBinding]
+HKR,"Parameters\Wdf","KmdfLibraryVersion",0x00000000,"1.25"
 
 [ComMonitor.Wdf]
-KmdfLibraryVersion = 1.33
+KmdfLibraryVersion = 1.25
+
+[ComMonitor.PortsClassFilter]
+AddReg = ComMonitor.PortsClassFilter.AddReg
+
+[ComMonitor.PortsClassFilter.AddReg]
+HKR,,"UpperFilters",0x00010008,"com-monitor"
 
 [Strings]
 ProviderName       = "laolaolulu"

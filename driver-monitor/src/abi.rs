@@ -108,21 +108,6 @@ pub struct PortList {
     pub ports: [PortStatus; MAX_MONITORED_PORTS],
 }
 
-impl PortList {
-    pub const fn empty() -> Self {
-        Self {
-            count: 0,
-            reserved: 0,
-            ports: [PortStatus {
-                name: [0; PORT_NAME_CHARS],
-                present: 0,
-                monitoring: 0,
-                reserved: 0,
-            }; MAX_MONITORED_PORTS],
-        }
-    }
-}
-
 /// Validates and normalizes `COM1` through `COM256`.
 pub fn parse_port_index(name: &[u16]) -> Option<u16> {
     let len = name.iter().position(|ch| *ch == 0).unwrap_or(name.len());

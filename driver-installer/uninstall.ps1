@@ -49,9 +49,9 @@ if ($Remaining.Count -eq 0) {
 
 if ($RestartPorts) {
     Write-Warning 'Restarting all Ports-class devices. Existing serial connections will be interrupted.'
-    & pnputil.exe /restart-device /class Ports
+    & (Join-Path $PSScriptRoot 'restart-ports.ps1')
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'PnPUtil could not restart the Ports class. The driver may remain loaded until Windows restarts.'
+        Write-Warning 'Not every Ports-class device restarted. The driver may remain loaded until Windows restarts.'
     }
 }
 

@@ -1,13 +1,24 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [ValidatePattern('^[0-9A-Fa-f ]+$')]
-    [string]$Thumbprint,
+    [string]$Thumbprint = '',
     [string]$PackageDirectory = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Thumbprint)) {
+    $Thumbprint = $env:COM_MONITOR_TEST_CERT_THUMBPRINT
+}
+if ([string]::IsNullOrWhiteSpace($Thumbprint)) {
+    $ThumbprintFile = Join-Path (Split-Path -Parent $ProjectRoot) `
+        'driver-installer\com-monitor-test-thumbprint.txt'
+    if (Test-Path $ThumbprintFile) {
+        $Thumbprint = (Get-Content -Path $ThumbprintFile -Raw).Trim()
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Thumbprint) -or $Thumbprint -notmatch '^[0-9A-Fa-f ]+$') {
+    throw 'Set COM_MONITOR_TEST_CERT_THUMBPRINT or create driver-installer\com-monitor-test-thumbprint.txt.'
+}
 if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
     $PackageDirectory = Join-Path $ProjectRoot `
         'target\x86_64-pc-windows-msvc\release\package'

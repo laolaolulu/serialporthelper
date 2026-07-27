@@ -47,8 +47,6 @@ args = [
     "Bypass",
     "-File",
     "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\sign-test.ps1",
-    "-Thumbprint",
-    "${COM_MONITOR_TEST_CERT_THUMBPRINT}",
 ]
 
 [tasks.default]

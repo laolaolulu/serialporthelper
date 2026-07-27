@@ -20,8 +20,9 @@ use core::sync::atomic::AtomicU16;
 
 use wdk::{nt_success, println};
 use wdk_sys::{
-    DRIVER_OBJECT, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT, STATUS_SUCCESS, WDF_DRIVER_CONFIG,
-    WDFDRIVER, WDFOBJECT, WDFREQUEST, call_unsafe_wdf_function_binding,
+    DRIVER_OBJECT, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT, REG_DWORD, RTL_REGISTRY_ABSOLUTE,
+    STATUS_SUCCESS, WDF_DRIVER_CONFIG, WDFDRIVER, WDFOBJECT, WDFREQUEST,
+    call_unsafe_wdf_function_binding,
 };
 
 use crate::wdf_compat::ObjectAttributes;
@@ -89,6 +90,7 @@ pub unsafe extern "system" fn driver_entry(
         )
     };
     if !nt_success(status) {
+        record_init_status(registry_path, 10, status);
         return status;
     }
 
@@ -96,16 +98,19 @@ pub unsafe extern "system" fn driver_entry(
     let status = unsafe { ring::EVENT_RING.initialize() };
     if !nt_success(status) {
         println!("[com-monitor] event ring initialization failed: {status:#010X}");
+        record_init_status(registry_path, 20, status);
         return status;
     }
 
     // SAFETY: The driver and event ring are fully initialized.
-    let status = unsafe { control::create(driver_handle) };
+    let status = unsafe { control::create(driver_handle, registry_path) };
     if !nt_success(status) {
         println!("[com-monitor] control device creation failed: {status:#010X}");
+        record_init_status(registry_path, 30, status);
         return status;
     }
 
+    record_init_status(registry_path, 100, STATUS_SUCCESS);
     println!("[com-monitor] loaded; monitoring list is empty");
     STATUS_SUCCESS
 }
@@ -125,4 +130,51 @@ pub(crate) fn complete_request(request: WDFREQUEST, status: NTSTATUS, informatio
             information as u64,
         );
     }
+}
+
+pub(crate) fn record_init_status(registry_path: PCUNICODE_STRING, stage: u32, status: NTSTATUS) {
+    let Some(registry_path) = (unsafe { registry_path.as_ref() }) else {
+        return;
+    };
+    let mut path = [0u16; 512];
+    let chars = core::cmp::min(registry_path.Length as usize / 2, path.len() - 1);
+    if chars == 0 || registry_path.Buffer.is_null() {
+        return;
+    }
+    // SAFETY: DriverEntry supplies a valid counted registry path.
+    unsafe {
+        core::ptr::copy_nonoverlapping(registry_path.Buffer, path.as_mut_ptr(), chars);
+    }
+
+    let stage_name = wide_null("ComMonitorInitStage");
+    let status_name = wide_null("ComMonitorInitStatus");
+    let status_value = status as u32;
+    // SAFETY: All strings are null-terminated, and value pointers are valid
+    // for the duration of each synchronous registry call.
+    unsafe {
+        let _ = wdk_sys::ntddk::RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            path.as_ptr(),
+            stage_name.as_ptr(),
+            REG_DWORD,
+            (&raw const stage).cast_mut().cast(),
+            core::mem::size_of::<u32>() as u32,
+        );
+        let _ = wdk_sys::ntddk::RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            path.as_ptr(),
+            status_name.as_ptr(),
+            REG_DWORD,
+            (&raw const status_value).cast_mut().cast(),
+            core::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+fn wide_null(value: &str) -> [u16; 64] {
+    let mut output = [0u16; 64];
+    for (index, ch) in value.encode_utf16().take(output.len() - 1).enumerate() {
+        output[index] = ch;
+    }
+    output
 }

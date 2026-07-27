@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackageId>SerialPort.Monitor</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>laolaolulu</Authors>
+    <Description>Windows x64 SDK for the com-monitor serial port monitoring driver.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="examples\**\*.cs" />
+    <None Remove="examples\**\*" />
+    <EmbeddedResource Include="DriverAssets\install.ps1" LogicalName="SerialPort.Monitor.DriverAssets.install.ps1" />
+    <EmbeddedResource Include="DriverAssets\com_monitor.inf" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.inf" />
+    <EmbeddedResource Include="DriverAssets\com_monitor.sys" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.sys" />
+    <EmbeddedResource Include="DriverAssets\com_monitor.cat" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.cat" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SerialPort.Monitor.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+/artifacts/
+/sdk-net/bin/
+/sdk-net/obj/
+/sdk-net/examples/bin/
+/sdk-net/examples/obj/
+/sdk-net.tests/bin/
+/sdk-net.tests/obj/
+/sdk-rust/target/
+/sdk-rust/Cargo.lock

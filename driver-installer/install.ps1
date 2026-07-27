@@ -81,6 +81,11 @@ namespace ComMonitorNative
     public static class DriverInstaller
     {
         private const UInt32 DIIRFLAG_FORCE_INF = 0x00000002;
+        private const UInt32 DIOCR_INSTALLER = 0x00000001;
+        private const UInt32 KEY_READ_WRITE = 0x0002001F;
+        private const UInt32 INF_STYLE_WIN4 = 0x00000002;
+        private const UInt32 SPINST_REGISTRY = 0x00000004;
+        private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
 
         [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -89,6 +94,40 @@ namespace ComMonitorNative
             string infPath,
             UInt32 flags,
             [MarshalAs(UnmanagedType.Bool)] out bool needReboot);
+
+        [DllImport("setupapi.dll", EntryPoint = "SetupDiOpenClassRegKey", SetLastError = true)]
+        private static extern IntPtr SetupDiOpenClassRegKey(
+            ref Guid classGuid,
+            UInt32 samDesired,
+            UInt32 flags);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr SetupOpenInfFileW(
+            string fileName,
+            string infClass,
+            UInt32 infStyle,
+            out UInt32 errorLine);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetupInstallFromInfSectionW(
+            IntPtr owner,
+            IntPtr infHandle,
+            string sectionName,
+            UInt32 flags,
+            IntPtr relativeKeyRoot,
+            string sourceRootPath,
+            UInt32 copyFlags,
+            IntPtr callback,
+            IntPtr context,
+            IntPtr deviceInfoSet,
+            IntPtr deviceInfoData);
+
+        [DllImport("setupapi.dll")]
+        private static extern void SetupCloseInfFile(IntPtr infHandle);
+
+        [DllImport("advapi32.dll")]
+        private static extern Int32 RegCloseKey(IntPtr key);
 
         public static bool Install(string infPath)
         {
@@ -100,12 +139,78 @@ namespace ComMonitorNative
             }
             return needReboot;
         }
+
+        public static void RegisterPortsClassFilter(string infPath)
+        {
+            Guid portsClass = new Guid(
+                "4D36E978-E325-11CE-BFC1-08002BE10318");
+            IntPtr classKey = SetupDiOpenClassRegKey(
+                ref portsClass, KEY_READ_WRITE, DIOCR_INSTALLER);
+            if (classKey == INVALID_HANDLE_VALUE)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            IntPtr infHandle = INVALID_HANDLE_VALUE;
+            try
+            {
+                UInt32 errorLine;
+                infHandle = SetupOpenInfFileW(
+                    infPath, null, INF_STYLE_WIN4, out errorLine);
+                if (infHandle == INVALID_HANDLE_VALUE)
+                {
+                    throw new Win32Exception(
+                        Marshal.GetLastWin32Error(),
+                        "SetupOpenInfFile failed at line " + errorLine);
+                }
+                if (!SetupInstallFromInfSectionW(
+                        IntPtr.Zero,
+                        infHandle,
+                        "ComMonitor.PortsClassFilter",
+                        SPINST_REGISTRY,
+                        classKey,
+                        null,
+                        0,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        IntPtr.Zero))
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+            }
+            finally
+            {
+                if (infHandle != INVALID_HANDLE_VALUE)
+                {
+                    SetupCloseInfFile(infHandle);
+                }
+                RegCloseKey(classKey);
+            }
+        }
     }
 }
 '@
     }
 
     return [ComMonitorNative.DriverInstaller]::Install($InfPath)
+}
+
+function Set-KmdfServiceBinding {
+    $RuntimePath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Wdf01000\Parameters'
+    $Runtime = Get-ItemProperty -Path $RuntimePath -ErrorAction Stop
+    if ($null -eq $Runtime.MajorVersion -or $null -eq $Runtime.MinorVersion) {
+        throw 'The installed KMDF runtime version could not be determined.'
+    }
+
+    $BindingPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName\Parameters\Wdf"
+    New-Item -Path $BindingPath -Force | Out-Null
+    New-ItemProperty -Path $BindingPath -Name KmdfLibraryVersion `
+        -PropertyType String -Value '1.25' -Force | Out-Null
+    New-ItemProperty -Path $BindingPath -Name WdfMajorVersion `
+        -PropertyType DWord -Value ([int]$Runtime.MajorVersion) -Force | Out-Null
+    New-ItemProperty -Path $BindingPath -Name WdfMinorVersion `
+        -PropertyType DWord -Value ([int]$Runtime.MinorVersion) -Force | Out-Null
 }
 
 function Get-PortsUpperFilters {
@@ -183,22 +288,23 @@ $SetupRebootRequired = Install-DriverPackage -InfPath $InfPath
 if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName")) {
     throw 'The INF did not create the com-monitor service. Check SetupAPI.dev.log and the package signature.'
 }
+Set-KmdfServiceBinding
 
-# Preserve all existing class filters and append com-monitor only once.
-$Existing = Get-PortsUpperFilters
-if (-not ($Existing | Where-Object {
+# Apply the INF HKR AddReg section with the Ports class key as RelativeKeyRoot.
+[ComMonitorNative.DriverInstaller]::RegisterPortsClassFilter($InfPath)
+$RegisteredFilters = Get-PortsUpperFilters
+if (-not ($RegisteredFilters | Where-Object {
             [string]::Equals($_, $ServiceName, [StringComparison]::OrdinalIgnoreCase)
         })) {
-    Set-ItemProperty -Path $ClassKey -Name UpperFilters -Type MultiString `
-        -Value @($Existing + $ServiceName)
+    throw 'SetupInstallFromInfSection did not register com-monitor in Ports UpperFilters.'
 }
 
 Write-Host 'com-monitor is registered as a Ports-class Upper Filter.'
 if ($RestartPorts -or $IsReinstall) {
     Write-Warning 'Restarting all Ports-class devices. Existing serial connections will be interrupted.'
-    & pnputil.exe /restart-device /class Ports
+    & (Join-Path $PSScriptRoot 'restart-ports.ps1')
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'PnPUtil could not restart the Ports class. Restart Windows before using the driver.'
+        Write-Warning 'Not every Ports-class device restarted. Restart Windows before using the driver.'
     }
 } else {
     Write-Host 'Restart Windows, or install with -RestartPorts, to attach the filter to existing device stacks.'

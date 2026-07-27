@@ -42,7 +42,10 @@ try {
 
     $StampInf = Join-Path $ToolRoot.FullName 'x64\stampinf.exe'
     $InfPath = Join-Path $PackageDirectory 'com_monitor.inf'
-    & $StampInf -f $InfPath -d '*' -v '*' -a amd64 -c com_monitor.cat -k 1.33
+    # Inf2Cat compares DriverVer against UTC. Using StampInf's local date can
+    # produce a postdated package between local midnight and UTC midnight.
+    $DriverDate = [DateTime]::UtcNow.ToString('MM/dd/yyyy')
+    & $StampInf -f $InfPath -d $DriverDate -v '*' -a amd64 -c com_monitor.cat -k 1.25
     if ($LASTEXITCODE -ne 0) {
         throw "stampinf failed with exit code $LASTEXITCODE"
     }

@@ -148,7 +148,6 @@ impl EventRing {
     }
 
     pub unsafe fn query_ports(&self, output: &mut PortList) {
-        *output = PortList::empty();
         // SAFETY: Initialization creates the lock before public use.
         unsafe { self.acquire() };
         // SAFETY: The held spin lock grants stable state access.
