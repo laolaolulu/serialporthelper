@@ -22,7 +22,7 @@ try {
     }
 
     $BuildDirectory = Join-Path $ProjectRoot "target\$TargetTriple\$Configuration"
-    $PackageDirectory = Join-Path $BuildDirectory 'package'
+    $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) 'driver-installer'
     New-Item -ItemType Directory -Force -Path $PackageDirectory | Out-Null
     Copy-Item -Force (Join-Path $BuildDirectory 'com_monitor.dll') `
         (Join-Path $PackageDirectory 'com_monitor.sys')

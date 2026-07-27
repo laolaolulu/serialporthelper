@@ -8,8 +8,10 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
     $RepositoryRoot = Split-Path $PSScriptRoot -Parent
 }
 
-$PackageRoot = Join-Path $RepositoryRoot 'driver-monitor\target\x86_64-pc-windows-msvc\release\package'
+$PackageRoot = Join-Path $RepositoryRoot 'driver-installer'
 $Installer = Join-Path $RepositoryRoot 'driver-installer\install.ps1'
+$Uninstaller = Join-Path $RepositoryRoot 'driver-installer\uninstall.ps1'
+$PortRestarter = Join-Path $RepositoryRoot 'driver-installer\restart-ports.ps1'
 $Destinations = @(
     (Join-Path $RepositoryRoot 'sdk-net\DriverAssets'),
     (Join-Path $RepositoryRoot 'sdk-rust\assets')
@@ -18,7 +20,9 @@ $Files = @(
     (Join-Path $PackageRoot 'com_monitor.inf'),
     (Join-Path $PackageRoot 'com_monitor.sys'),
     (Join-Path $PackageRoot 'com_monitor.cat'),
-    $Installer
+    $Installer,
+    $Uninstaller,
+    $PortRestarter
 )
 
 foreach ($File in $Files) {

@@ -435,7 +435,8 @@ public sealed class SerialPortMonitor : IAsyncDisposable, IDisposable
             Convert.ToHexString(RandomNumberGenerator.GetBytes(12)));
         Directory.CreateDirectory(directory);
         foreach (var file in new[] {
-                     "install.ps1", "com_monitor.inf", "com_monitor.sys", "com_monitor.cat" })
+                     "install.ps1", "uninstall.ps1", "restart-ports.ps1",
+                     "com_monitor.inf", "com_monitor.sys", "com_monitor.cat" })
         {
             var resource = $"SerialPort.Monitor.DriverAssets.{file}";
             using var input = assembly.GetManifestResourceStream(resource) ??

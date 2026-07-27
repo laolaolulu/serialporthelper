@@ -18,6 +18,8 @@
     <Compile Remove="examples\**\*.cs" />
     <None Remove="examples\**\*" />
     <EmbeddedResource Include="DriverAssets\install.ps1" LogicalName="SerialPort.Monitor.DriverAssets.install.ps1" />
+    <EmbeddedResource Include="DriverAssets\uninstall.ps1" LogicalName="SerialPort.Monitor.DriverAssets.uninstall.ps1" />
+    <EmbeddedResource Include="DriverAssets\restart-ports.ps1" LogicalName="SerialPort.Monitor.DriverAssets.restart-ports.ps1" />
     <EmbeddedResource Include="DriverAssets\com_monitor.inf" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.inf" />
     <EmbeddedResource Include="DriverAssets\com_monitor.sys" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.sys" />
     <EmbeddedResource Include="DriverAssets\com_monitor.cat" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.cat" />

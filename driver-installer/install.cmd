@@ -22,6 +22,8 @@ set "INSTALL_RESULT=%ERRORLEVEL%"
 echo.
 if "%INSTALL_RESULT%"=="0" (
     echo Installation completed successfully.
+) else if "%INSTALL_RESULT%"=="3010" (
+    echo Installation requires a Windows restart. Restart, then run this installer again.
 ) else (
     echo Installation failed with exit code %INSTALL_RESULT%.
 )

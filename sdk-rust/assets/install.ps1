@@ -1,11 +1,15 @@
 [CmdletBinding()]
 param(
-    [string]$PackageDirectory = 'C:\SerialPortHelper\driver-monitor\target\x86_64-pc-windows-msvc\release\package',
+    [string]$PackageDirectory = '',
     [switch]$RestartPorts,
     [switch]$ForceReinstall
 )
 
 $ErrorActionPreference = 'Stop'
+$ScriptDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
+    $PackageDirectory = $ScriptDirectory
+}
 $ServiceName = 'com-monitor'
 $ClassKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
 
@@ -228,6 +232,59 @@ function Test-ComMonitorInstalled {
     return $ServiceExists -or [bool]$FilterExists
 }
 
+function Test-ComMonitorPendingDeletion {
+    $ServiceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
+    if (-not (Test-Path $ServiceKey)) {
+        return $false
+    }
+    return (Get-ItemProperty -Path $ServiceKey -Name DeleteFlag `
+        -ErrorAction SilentlyContinue).DeleteFlag -eq 1
+}
+
+function Stop-ComMonitorForUpdate {
+    & sc.exe stop $ServiceName | Out-Null
+    $StopExitCode = $LASTEXITCODE
+    if ($StopExitCode -notin @(0, 1062)) {
+        Write-Warning "The existing com-monitor driver could not be stopped (SC exit code $StopExitCode)."
+        return $false
+    }
+
+    $Deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $Driver = Get-CimInstance Win32_SystemDriver -Filter "Name='$ServiceName'" `
+            -ErrorAction SilentlyContinue
+        if (-not $Driver -or $Driver.State -eq 'Stopped') {
+            return $true
+        }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $Deadline)
+
+    Write-Warning 'The existing com-monitor driver did not stop within 10 seconds.'
+    return $false
+}
+
+function Request-WindowsRestart {
+    param(
+        [string]$Reason,
+        [switch]$InstallationCompleted
+    )
+
+    Write-Warning $Reason
+    $RestartAnswer = Read-Host 'Restart Windows now? [y/N]'
+    if ($RestartAnswer -match '^(?i:y|yes)$') {
+        Write-Host 'Restarting Windows...'
+        Restart-Computer -Force
+        exit 0
+    }
+
+    if ($InstallationCompleted) {
+        Write-Host 'Restart was postponed. com-monitor is installed and will attach after Windows restarts.'
+    } else {
+        Write-Host 'Restart was postponed. Run this installer again after restarting Windows.'
+    }
+    exit 3010
+}
+
 Assert-Administrator
 
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
@@ -263,6 +320,10 @@ if (-not (Test-CurrentBootTestSigning)) {
 }
 
 $IsReinstall = Test-ComMonitorInstalled
+if ($IsReinstall -and (Test-ComMonitorPendingDeletion)) {
+    Request-WindowsRestart `
+        'com-monitor is pending deletion from an earlier uninstall attempt.'
+}
 if ($IsReinstall -and -not $ForceReinstall) {
     Write-Warning 'com-monitor is already installed. Reinstallation temporarily disconnects every Ports-class device.'
     $Answer = Read-Host 'Uninstall the existing driver and reinstall it? [y/N]'
@@ -273,13 +334,11 @@ if ($IsReinstall -and -not $ForceReinstall) {
 }
 
 if ($IsReinstall) {
-    Write-Host 'Uninstalling the existing com-monitor driver...'
-    & (Join-Path $PSScriptRoot 'uninstall.ps1') -RestartPorts -DeleteService -Quiet
-    if ($LASTEXITCODE -ne 0) {
-        throw "Existing driver removal failed with exit code $LASTEXITCODE."
-    }
-    if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName") {
-        throw 'The old driver is still in use. Close all \\.\com-monitor handles, restart Windows, and run this installer again.'
+    Write-Host 'Detaching the existing com-monitor driver for an in-place update...'
+    & (Join-Path $ScriptDirectory 'uninstall.ps1') -RestartPorts -Quiet
+    if (-not (Stop-ComMonitorForUpdate)) {
+        Request-WindowsRestart `
+            'The old driver is still in use. Close all \\.\com-monitor handles before retrying installation.'
     }
 }
 
@@ -302,13 +361,13 @@ if (-not ($RegisteredFilters | Where-Object {
 Write-Host 'com-monitor is registered as a Ports-class Upper Filter.'
 if ($RestartPorts -or $IsReinstall) {
     Write-Warning 'Restarting all Ports-class devices. Existing serial connections will be interrupted.'
-    & (Join-Path $PSScriptRoot 'restart-ports.ps1')
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'Not every Ports-class device restarted. Restart Windows before using the driver.'
-    }
-} else {
-    Write-Host 'Restart Windows, or install with -RestartPorts, to attach the filter to existing device stacks.'
+    & (Join-Path $ScriptDirectory 'restart-ports.ps1')
 }
 if ($SetupRebootRequired) {
     Write-Host 'Windows reported that a reboot is required to finish the driver package installation.'
+}
+if ((-not $RestartPorts -and -not $IsReinstall) -or $SetupRebootRequired) {
+    Request-WindowsRestart `
+        'Windows must restart to attach com-monitor to existing Ports-class device stacks.' `
+        -InstallationCompleted
 }

@@ -22,7 +22,8 @@ set "UNINSTALL_RESULT=%ERRORLEVEL%"
 echo.
 if "%UNINSTALL_RESULT%"=="0" (
     echo Uninstallation completed successfully.
-    echo Restart Windows if the driver is still loaded.
+) else if "%UNINSTALL_RESULT%"=="3010" (
+    echo Uninstallation requires a Windows restart.
 ) else (
     echo Uninstallation failed with exit code %UNINSTALL_RESULT%.
 )

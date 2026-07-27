@@ -36,8 +36,6 @@ PnP 枚举后会自动开始采集，拔出后停止，重插后自动恢复。
 
 ```text
 .
-├── include/com_monitor.h          # 用户态 ABI/IOCTL/事件帧
-├── examples/win32-client/main.c   # CreateFile/DeviceIoControl/ReadFile 示例
 ├── scripts/build.ps1              # 无需 cargo-make 的构建与打包入口
 ├── com_monitor.inx                # x64 primitive KMDF 驱动包
 └── src
@@ -74,7 +72,7 @@ cargo make default --target x86_64-pc-windows-msvc
 InfVerif/Inf2Cat，并生成：
 
 ```text
-target\x86_64-pc-windows-msvc\release\package
+..\driver-installer
 ```
 
 Inf2Cat 生成的 catalog 默认没有签名。安装前必须使用受目标机器信任的代码签名
@@ -103,12 +101,6 @@ cargo make sign-test
 `driver-installer\com-monitor-test.pfx`，私钥同时位于当前用户的 `Personal`
 证书库。脚本还会把公开证书加入本机 Trusted Root 和 Trusted Publishers。
 PFX 使用项目约定密码；该证书只能用于测试环境，请勿提交到源码仓库。
-
-构建示例客户端（在 x64 Native Tools Command Prompt 中）：
-
-```powershell
-.\scripts\build-client.ps1
-```
 
 ## 安装与卸载
 
@@ -158,7 +150,7 @@ C:\SerialPortHelper\driver-installer\uninstall.ps1 -DeleteService
 
 ## 用户态协议
 
-完整布局见 `include/com_monitor.h`。IOCTL 均使用 `METHOD_BUFFERED`：
+IOCTL 均使用 `METHOD_BUFFERED`：
 
 | IOCTL | 输入 | 输出 | 行为 |
 |---|---|---|---|
@@ -166,15 +158,6 @@ C:\SerialPortHelper\driver-installer\uninstall.ps1 -DeleteService
 | `COM_MONITOR_IOCTL_ADD_PORT` | `COM_MONITOR_PORT_NAME` | 无 | 添加 COM1–COM256 |
 | `COM_MONITOR_IOCTL_REMOVE_PORT` | `COM_MONITOR_PORT_NAME` | 无 | 立即停止产生新事件 |
 | `COM_MONITOR_IOCTL_QUERY_PORTS` | 无 | `COM_MONITOR_PORT_LIST` | 查询配置、存在和监控状态 |
-
-示例：
-
-```powershell
-com-monitor-client.exe add COM1
-com-monitor-client.exe list
-com-monitor-client.exe read
-com-monitor-client.exe remove COM1
-```
 
 `ReadFile` 一次返回一个或多个完整的 8 字节对齐事件帧。每帧以
 `COM_MONITOR_EVENT_HEADER` 开头，随后是 `PayloadSize` 字节 payload，再跟零填充。

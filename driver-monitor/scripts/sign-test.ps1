@@ -20,8 +20,8 @@ if ([string]::IsNullOrWhiteSpace($Thumbprint) -or $Thumbprint -notmatch '^[0-9A-
     throw 'Set COM_MONITOR_TEST_CERT_THUMBPRINT or create driver-installer\com-monitor-test-thumbprint.txt.'
 }
 if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
-    $PackageDirectory = Join-Path $ProjectRoot `
-        'target\x86_64-pc-windows-msvc\release\package'
+    $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) `
+        'driver-installer'
 }
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
 $CatalogPath = Join-Path $PackageDirectory 'com_monitor.cat'

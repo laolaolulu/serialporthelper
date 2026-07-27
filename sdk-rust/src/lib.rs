@@ -688,6 +688,14 @@ fn extract_assets() -> Result<PathBuf> {
         .map_err(|error| Error::io(ErrorKind::InstallFailed, "create asset directory", error))?;
     for (name, bytes) in [
         ("install.ps1", include_bytes!("../assets/install.ps1").as_slice()),
+        (
+            "uninstall.ps1",
+            include_bytes!("../assets/uninstall.ps1").as_slice(),
+        ),
+        (
+            "restart-ports.ps1",
+            include_bytes!("../assets/restart-ports.ps1").as_slice(),
+        ),
         ("com_monitor.inf", include_bytes!("../assets/com_monitor.inf").as_slice()),
         ("com_monitor.sys", include_bytes!("../assets/com_monitor.sys").as_slice()),
         ("com_monitor.cat", include_bytes!("../assets/com_monitor.cat").as_slice()),

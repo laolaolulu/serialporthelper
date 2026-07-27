@@ -23,6 +23,19 @@ function Get-PortsUpperFilters {
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 }
 
+function Request-WindowsRestart {
+    Write-Warning 'Restart Windows to finish unloading com-monitor and refresh all Ports-class device stacks.'
+    $RestartAnswer = Read-Host 'Restart Windows now? [y/N]'
+    if ($RestartAnswer -match '^(?i:y|yes)$') {
+        Write-Host 'Restarting Windows...'
+        Restart-Computer -Force
+        exit 0
+    }
+
+    Write-Host 'Restart was postponed. The uninstall will be completed after Windows restarts.'
+    exit 3010
+}
+
 Assert-Administrator
 
 $ServiceExists = Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
@@ -50,9 +63,6 @@ if ($Remaining.Count -eq 0) {
 if ($RestartPorts) {
     Write-Warning 'Restarting all Ports-class devices. Existing serial connections will be interrupted.'
     & (Join-Path $PSScriptRoot 'restart-ports.ps1')
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'Not every Ports-class device restarted. The driver may remain loaded until Windows restarts.'
-    }
 }
 
 if ($DeleteService -and $ServiceExists) {
@@ -60,6 +70,9 @@ if ($DeleteService -and $ServiceExists) {
     & sc.exe delete $ServiceName | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not delete the com-monitor service. Close all control handles and restart Windows before retrying.'
+    }
+    if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName") {
+        Write-Warning 'The com-monitor service is pending deletion. Restart Windows to finish unloading the driver.'
     }
 }
 
@@ -71,4 +84,5 @@ if (-not $Quiet) {
     if (-not $DeleteService) {
         Write-Host 'Run with -DeleteService to remove the kernel service as well.'
     }
+    Request-WindowsRestart
 }
