@@ -1,0 +1,420 @@
+// Copyright (c) 2026 laolaolulu.
+// License: MIT OR Apache-2.0
+
+//! KMDF Ports-class presentation driver for com-virtual child PDOs.
+
+#![no_std]
+
+mod wdf_compat;
+mod wdf_context;
+
+#[cfg(not(test))]
+extern crate wdk_panic;
+
+use core::ptr::null_mut;
+
+use com_virtual_abi::{IOCTL_INTERNAL_PORT_READY, PORT_NAME_CHARS, parse_port_number};
+use wdk::{nt_success, println};
+use wdk_sys::{
+    _WDF_DEVICE_IO_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE,
+    DRIVER_OBJECT, KEY_READ, KEY_SET_VALUE, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
+    PLUGPLAY_REGKEY_DEVICE, STATUS_INVALID_PARAMETER, UNICODE_STRING, WDF_DRIVER_CONFIG,
+    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFDEVICE,
+    WDFDEVICE_INIT, WDFDRIVER, WDFFILEOBJECT, WDFKEY, WDFOBJECT, WDFQUEUE, WDFREQUEST,
+    call_unsafe_wdf_function_binding,
+};
+
+use crate::wdf_compat::ObjectAttributes;
+use crate::wdf_context::context_type_info;
+
+macro_rules! wdf_size_const {
+    ($name:ident, $ty:ty) => {
+        const $name: wdk_sys::ULONG = core::mem::size_of::<$ty>() as wdk_sys::ULONG;
+    };
+}
+
+wdf_size_const!(WDF_DRIVER_CONFIG_SIZE, WDF_DRIVER_CONFIG);
+wdf_size_const!(WDF_IO_QUEUE_CONFIG_SIZE, WDF_IO_QUEUE_CONFIG);
+wdf_size_const!(WDF_FILEOBJECT_CONFIG_SIZE, WDF_FILEOBJECT_CONFIG);
+
+pub struct PortFdoContext {
+    port: u16,
+    map_created: u8,
+}
+crate::wdf_context::declare_context_type!(PortFdoContext);
+
+const GUID_DEVINTERFACE_COMPORT: wdk_sys::GUID = wdk_sys::GUID {
+    Data1: 0x86e0d1e0,
+    Data2: 0x8089,
+    Data3: 0x11d0,
+    Data4: [0x9c, 0xe4, 0x08, 0x00, 0x3e, 0x30, 0x1f, 0x73],
+};
+const FILE_DEVICE_SERIAL_PORT: u32 = 0x001b;
+
+#[unsafe(export_name = "DriverEntry")]
+pub unsafe extern "system" fn driver_entry(
+    driver: &mut DRIVER_OBJECT,
+    registry_path: PCUNICODE_STRING,
+) -> NTSTATUS {
+    let mut config = WDF_DRIVER_CONFIG {
+        Size: WDF_DRIVER_CONFIG_SIZE,
+        EvtDriverDeviceAdd: Some(evt_device_add),
+        ..WDF_DRIVER_CONFIG::default()
+    };
+    let mut handle: WDFDRIVER = null_mut();
+    unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDriverCreate,
+            driver as PDRIVER_OBJECT,
+            registry_path,
+            WDF_NO_OBJECT_ATTRIBUTES,
+            &mut config,
+            &mut handle,
+        )
+    }
+}
+
+extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE_INIT) -> NTSTATUS {
+    if device_init.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    unsafe {
+        call_unsafe_wdf_function_binding!(WdfDeviceInitSetExclusive, device_init, 1);
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceInitSetDeviceType,
+            device_init,
+            FILE_DEVICE_SERIAL_PORT,
+        );
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceInitSetIoType,
+            device_init,
+            _WDF_DEVICE_IO_TYPE::WdfDeviceIoBuffered,
+        );
+    }
+
+    let mut file_config = WDF_FILEOBJECT_CONFIG {
+        Size: WDF_FILEOBJECT_CONFIG_SIZE,
+        EvtDeviceFileCreate: Some(evt_file_create),
+        EvtFileClose: Some(evt_file_close),
+        EvtFileCleanup: None,
+        FileObjectClass: _WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCannotUseFsContexts,
+        AutoForwardCleanupClose: 1,
+    };
+    unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceInitSetFileObjectConfig,
+            device_init,
+            &mut file_config,
+            WDF_NO_OBJECT_ATTRIBUTES,
+        );
+    }
+
+    let mut attributes = ObjectAttributes::new(context_type_info!(PortFdoContext));
+    attributes.evt_cleanup_callback = Some(evt_device_cleanup);
+    let mut device: WDFDEVICE = null_mut();
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceCreate,
+            &mut device_init,
+            attributes.as_wdf(),
+            &mut device,
+        )
+    };
+    if !nt_success(status) {
+        return status;
+    }
+
+    let Some(port) = (unsafe { read_port_number(device) }) else {
+        return wdk_sys::STATUS_OBJECT_NAME_NOT_FOUND;
+    };
+    unsafe {
+        let context = get_port_fdo_context(device as WDFOBJECT);
+        (*context).port = port;
+        (*context).map_created = 0;
+    }
+
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceCreateDeviceInterface,
+            device,
+            &GUID_DEVINTERFACE_COMPORT,
+            null_mut(),
+        )
+    };
+    if !nt_success(status) {
+        return status;
+    }
+
+    let port_name = com_virtual_abi::format_port_number(port);
+    let mut link_buffer = [0u16; 32];
+    copy_wide(&mut link_buffer, r"\DosDevices\");
+    append_wide(&mut link_buffer, &port_name);
+    let mut link = unicode_string(&link_buffer);
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(WdfDeviceCreateSymbolicLink, device, &mut link)
+    };
+    if !nt_success(status) {
+        return status;
+    }
+
+    if nt_success(unsafe { write_serialcomm_map(device, port, &port_name) }) {
+        unsafe { (*get_port_fdo_context(device as WDFOBJECT)).map_created = 1 };
+    }
+
+    let status = create_forward_queue(device);
+    if !nt_success(status) {
+        return status;
+    }
+    let status = notify_bus_ready(device);
+    if nt_success(status) {
+        println!("[com-virtual-port] COM{port} ready");
+    }
+    status
+}
+
+fn notify_bus_ready(device: WDFDEVICE) -> NTSTATUS {
+    unsafe {
+        let target = call_unsafe_wdf_function_binding!(WdfDeviceGetIoTarget, device);
+        call_unsafe_wdf_function_binding!(
+            WdfIoTargetSendInternalIoctlSynchronously,
+            target,
+            null_mut(),
+            IOCTL_INTERNAL_PORT_READY,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        )
+    }
+}
+
+fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
+    let mut config = WDF_IO_QUEUE_CONFIG {
+        Size: WDF_IO_QUEUE_CONFIG_SIZE,
+        DispatchType: _WDF_IO_QUEUE_DISPATCH_TYPE::WdfIoQueueDispatchParallel,
+        PowerManaged: _WDF_TRI_STATE::WdfUseDefault,
+        DefaultQueue: 1,
+        EvtIoDefault: Some(evt_forward_default),
+        EvtIoRead: Some(evt_forward_read),
+        EvtIoWrite: Some(evt_forward_write),
+        EvtIoDeviceControl: Some(evt_forward_ioctl),
+        EvtIoInternalDeviceControl: Some(evt_forward_ioctl),
+        ..WDF_IO_QUEUE_CONFIG::default()
+    };
+    config.Settings.Parallel.NumberOfPresentedRequests = u32::MAX;
+    let mut queue: WDFQUEUE = null_mut();
+    unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfIoQueueCreate,
+            device,
+            &mut config,
+            WDF_NO_OBJECT_ATTRIBUTES,
+            &mut queue,
+        )
+    }
+}
+
+extern "C" fn evt_file_create(device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
+    forward_device(device, request);
+}
+
+extern "C" fn evt_file_close(_file: WDFFILEOBJECT) {}
+
+extern "C" fn evt_forward_read(queue: WDFQUEUE, request: WDFREQUEST, _length: usize) {
+    forward(queue, request);
+}
+
+extern "C" fn evt_forward_write(queue: WDFQUEUE, request: WDFREQUEST, _length: usize) {
+    forward(queue, request);
+}
+
+extern "C" fn evt_forward_ioctl(
+    queue: WDFQUEUE,
+    request: WDFREQUEST,
+    _output: usize,
+    _input: usize,
+    _code: u32,
+) {
+    forward(queue, request);
+}
+
+extern "C" fn evt_forward_default(queue: WDFQUEUE, request: WDFREQUEST) {
+    forward(queue, request);
+}
+
+fn forward(queue: WDFQUEUE, request: WDFREQUEST) {
+    unsafe {
+        let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
+        forward_device(device, request);
+    }
+}
+
+fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
+    unsafe {
+        call_unsafe_wdf_function_binding!(WdfRequestFormatRequestUsingCurrentType, request);
+        let target = call_unsafe_wdf_function_binding!(WdfDeviceGetIoTarget, device);
+        let sent = call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, null_mut());
+        if sent == 0 {
+            let status = call_unsafe_wdf_function_binding!(WdfRequestGetStatus, request);
+            complete(request, status, 0);
+        }
+    }
+}
+
+extern "C" fn evt_device_cleanup(object: WDFOBJECT) {
+    unsafe {
+        let context = get_port_fdo_context(object);
+        if (*context).map_created != 0 {
+            let _ = remove_serialcomm_map(object.cast(), (*context).port);
+        }
+    }
+}
+
+unsafe fn read_port_number(device: WDFDEVICE) -> Option<u16> {
+    let mut key: WDFKEY = null_mut();
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceOpenRegistryKey,
+            device,
+            PLUGPLAY_REGKEY_DEVICE,
+            KEY_READ,
+            WDF_NO_OBJECT_ATTRIBUTES,
+            &mut key,
+        )
+    };
+    if !nt_success(status) {
+        return None;
+    }
+    let value_buffer = wide_null("PortName");
+    let mut value_name = unicode_string(&value_buffer);
+    let mut port_name = [0u16; PORT_NAME_CHARS];
+    let mut output = UNICODE_STRING {
+        Length: 0,
+        MaximumLength: (port_name.len() * 2) as u16,
+        Buffer: port_name.as_mut_ptr(),
+    };
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfRegistryQueryUnicodeString,
+            key,
+            &mut value_name,
+            null_mut(),
+            &mut output,
+        )
+    };
+    unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
+    nt_success(status)
+        .then(|| parse_port_number(&port_name))
+        .flatten()
+}
+
+unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) -> NTSTATUS {
+    let subkey_buffer = wide_null("SERIALCOMM");
+    let mut subkey = unicode_string(&subkey_buffer);
+    let mut key: WDFKEY = null_mut();
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceOpenDevicemapKey,
+            device,
+            &mut subkey,
+            KEY_SET_VALUE,
+            WDF_NO_OBJECT_ATTRIBUTES,
+            &mut key,
+        )
+    };
+    if !nt_success(status) {
+        return status;
+    }
+    let value_buffer = serialcomm_value_name(port);
+    let mut value_name = unicode_string(&value_buffer);
+    let mut value = unicode_string(port_name);
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfRegistryAssignUnicodeString,
+            key,
+            &mut value_name,
+            &mut value,
+        )
+    };
+    unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
+    status
+}
+
+unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
+    let subkey_buffer = wide_null("SERIALCOMM");
+    let mut subkey = unicode_string(&subkey_buffer);
+    let mut key: WDFKEY = null_mut();
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceOpenDevicemapKey,
+            device,
+            &mut subkey,
+            KEY_SET_VALUE,
+            WDF_NO_OBJECT_ATTRIBUTES,
+            &mut key,
+        )
+    };
+    if !nt_success(status) {
+        return status;
+    }
+    let value_buffer = serialcomm_value_name(port);
+    let mut value_name = unicode_string(&value_buffer);
+    let status =
+        unsafe { call_unsafe_wdf_function_binding!(WdfRegistryRemoveValue, key, &mut value_name) };
+    unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
+    status
+}
+
+fn serialcomm_value_name(port: u16) -> [u16; 32] {
+    let mut value = [0u16; 32];
+    copy_wide(&mut value, "com-virtual-");
+    let port_name = com_virtual_abi::format_port_number(port);
+    append_wide(&mut value, &port_name);
+    value
+}
+
+fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
+    unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfRequestCompleteWithInformation,
+            request,
+            status,
+            information as u64,
+        );
+    }
+}
+
+fn wide_null(value: &str) -> [u16; 64] {
+    let mut output = [0u16; 64];
+    copy_wide(&mut output, value);
+    output
+}
+
+fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
+    for (index, ch) in value.encode_utf16().take(N - 1).enumerate() {
+        output[index] = ch;
+    }
+}
+
+fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u16; M]) {
+    let mut cursor = output.iter().position(|ch| *ch == 0).unwrap_or(N);
+    for &ch in value {
+        if ch == 0 || cursor == N - 1 {
+            break;
+        }
+        output[cursor] = ch;
+        cursor += 1;
+    }
+}
+
+fn unicode_string(buffer: &[u16]) -> UNICODE_STRING {
+    let chars = buffer
+        .iter()
+        .position(|ch| *ch == 0)
+        .unwrap_or(buffer.len());
+    UNICODE_STRING {
+        Length: (chars * 2) as u16,
+        MaximumLength: (buffer.len() * 2) as u16,
+        Buffer: buffer.as_ptr().cast_mut(),
+    }
+}
