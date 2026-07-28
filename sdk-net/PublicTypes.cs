@@ -1,22 +1,33 @@
-using System.Runtime.InteropServices;
+namespace SerialPort.Helper;
 
-namespace SerialPort.Monitor;
-
-public sealed class MonitorOptions
+public sealed class SerialPortHelperOptions
 {
     public TimeSpan InitializationTimeout { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan ServiceStartTimeout { get; init; } = TimeSpan.FromSeconds(15);
-    public int ReadBufferSize { get; init; } = 64 * 1024;
+    public int MonitorReadBufferSize { get; init; } = 64 * 1024;
+    public int VirtualReadBufferSize { get; init; } = 64 * 1024;
     public bool AutoInstall { get; init; } = true;
+    public bool ForceReinstall { get; init; }
 }
 
-public readonly record struct DriverVersion(
+public readonly record struct MonitorDriverVersion(
     ushort AbiVersion,
     ushort EventHeaderSize,
     uint MaxPayload,
     uint MaxMonitoredPorts);
 
-public readonly record struct PortStatus(string Name, bool Present, bool Monitoring);
+public readonly record struct VirtualDriverVersion(
+    ushort AbiVersion,
+    ushort FrameHeaderSize,
+    uint MaxPorts,
+    uint MaxFramePayload,
+    uint OutboundSlotCount,
+    uint PortRxCapacity);
+
+public readonly record struct MonitorPortStatus(
+    string Name,
+    bool Present,
+    bool Monitoring);
 
 public enum MonitorDirection : byte
 {
@@ -43,7 +54,49 @@ public sealed record MonitorEvent(
     string PortName,
     byte[] Payload);
 
-public enum MonitorErrorKind
+public enum VirtualPortState : byte
+{
+    Empty = 0,
+    Creating = 1,
+    Ready = 2,
+    Removing = 3,
+}
+
+public readonly record struct VirtualPortInfo(
+    ushort Port,
+    VirtualPortState State,
+    bool IsOpen,
+    uint RxQueued,
+    uint TxQueued,
+    ulong InstanceId)
+{
+    public string Name => $"COM{Port}";
+}
+
+[Flags]
+public enum VirtualFrameFlags : uint
+{
+    None = 0,
+    Begin = 1,
+    Continue = 2,
+    End = 4,
+}
+
+public sealed record VirtualFrame(
+    ulong Sequence,
+    ulong WriteId,
+    ushort Port,
+    VirtualFrameFlags Flags,
+    byte[] Payload);
+
+public sealed record VirtualMessage(
+    ulong WriteId,
+    ushort Port,
+    ulong FirstSequence,
+    ulong LastSequence,
+    byte[] Payload);
+
+public enum SerialPortHelperErrorKind
 {
     UnsupportedPlatform,
     NotInstalled,
@@ -54,17 +107,21 @@ public enum MonitorErrorKind
     ServiceStartFailed,
     DeviceOpenFailed,
     AbiMismatch,
+    InvalidPort,
+    DataChannelInUse,
     ProtocolError,
+    Cancelled,
+    Timeout,
     NativeError,
 }
 
-public sealed class MonitorException : Exception
+public sealed class SerialPortHelperException : Exception
 {
-    public MonitorErrorKind Kind { get; }
+    public SerialPortHelperErrorKind Kind { get; }
     public int? NativeErrorCode { get; }
 
-    public MonitorException(
-        MonitorErrorKind kind,
+    public SerialPortHelperException(
+        SerialPortHelperErrorKind kind,
         string message,
         int? nativeErrorCode = null,
         Exception? innerException = null)
@@ -73,27 +130,4 @@ public sealed class MonitorException : Exception
         Kind = kind;
         NativeErrorCode = nativeErrorCode;
     }
-}
-
-[StructLayout(LayoutKind.Sequential, Pack = 8)]
-internal struct NativeEventHeader
-{
-    public uint Magic;
-    public ushort AbiVersion;
-    public ushort HeaderSize;
-    public uint RecordSize;
-    public uint Flags;
-    public ulong Sequence;
-    public long TimestampQpc;
-    public uint ProcessId;
-    public byte Direction;
-    public byte Reserved0A;
-    public byte Reserved0B;
-    public byte Reserved0C;
-    public int Status;
-    public uint PayloadSize;
-    public uint OriginalSize;
-    [MarshalAs(UnmanagedType.ByValArray, SizeConst = NativeConstants.PortNameChars)]
-    public ushort[] PortName;
-    public uint Reserved1;
 }

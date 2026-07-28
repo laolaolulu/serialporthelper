@@ -21,7 +21,7 @@ if ([string]::IsNullOrWhiteSpace($Thumbprint) -or $Thumbprint -notmatch '^[0-9A-
 }
 if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
     $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) `
-        'driver-installer'
+        'driver-installer\drivers\monitor'
 }
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
 $CatalogPath = Join-Path $PackageDirectory 'com_monitor.cat'

@@ -67,7 +67,9 @@ try {
     }
 
     $BuildDirectory = Join-Path $ProjectRoot "target\$TargetTriple\$Configuration"
-    $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) 'driver-virtual-installer'
+    $InstallerRoot = Join-Path (Split-Path -Parent $ProjectRoot) `
+        'driver-installer'
+    $PackageDirectory = Join-Path $InstallerRoot 'drivers\virtual'
     New-Item -ItemType Directory -Force -Path $PackageDirectory | Out-Null
     Copy-Item -Force (Join-Path $BuildDirectory 'com_virtual.dll') `
         (Join-Path $PackageDirectory 'com_virtual.sys')
@@ -77,20 +79,11 @@ try {
         (Join-Path $PackageDirectory 'com_virtual_bus.inf')
     Copy-Item -Force (Join-Path $ProjectRoot 'com_virtual_port.inx') `
         (Join-Path $PackageDirectory 'com_virtual_port.inf')
-    Copy-Item -Force (Join-Path $ProjectRoot 'scripts\install.ps1') $PackageDirectory
-    Copy-Item -Force (Join-Path $ProjectRoot 'scripts\uninstall.ps1') $PackageDirectory
-    $PackageInclude = Join-Path $PackageDirectory 'include'
-    $PackageDocs = Join-Path $PackageDirectory 'docs'
+    $PackageInclude = Join-Path $InstallerRoot 'include'
+    $PackageDocs = Join-Path $InstallerRoot 'docs'
     New-Item -ItemType Directory -Force -Path $PackageInclude, $PackageDocs | Out-Null
     Copy-Item -Force (Join-Path $ProjectRoot 'include\com_virtual.h') $PackageInclude
     Copy-Item -Force (Join-Path $ProjectRoot 'docs\protocol.md') $PackageDocs
-    Copy-Item -Force (Join-Path $ProjectRoot 'README.md') $PackageDirectory
-    $SharedCertificate = Join-Path (Split-Path -Parent $ProjectRoot) `
-        'driver-installer\com-monitor-test.cer'
-    if (Test-Path $SharedCertificate) {
-        Copy-Item -Force $SharedCertificate `
-            (Join-Path $PackageDirectory 'com-virtual-test.cer')
-    }
 
     $KitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
     $ToolRoot = Get-ChildItem -Path $KitsBin -Directory |
@@ -141,7 +134,7 @@ try {
             throw "Inf2Cat failed with exit code $LASTEXITCODE"
         }
     }
-    Write-Host "Package created at $PackageDirectory"
+    Write-Host "Virtual driver package created at $PackageDirectory"
 }
 finally {
     Pop-Location

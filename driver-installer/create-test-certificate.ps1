@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = $PSScriptRoot
 }
+$RepositoryRoot = Split-Path -Parent $PSScriptRoot
 
 $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
@@ -69,3 +70,8 @@ Write-Host "Certificate: $CertificatePath"
 Write-Host "Private PFX: $PfxPath"
 Write-Host "Thumbprint:  $($Certificate.Thumbprint)"
 Write-Host 'Private key: Cert:\CurrentUser\My'
+
+$InstallerCertificate =
+    Join-Path $RepositoryRoot 'driver-installer\driver-test.cer'
+Copy-Item -LiteralPath $CertificatePath -Destination $InstallerCertificate -Force
+Write-Host "Installer public certificate: $InstallerCertificate"

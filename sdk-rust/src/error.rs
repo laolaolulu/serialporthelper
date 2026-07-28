@@ -15,6 +15,7 @@ pub enum ErrorKind {
     DeviceOpenFailed,
     AbiMismatch,
     InvalidPort,
+    DataChannelInUse,
     Protocol,
     Cancelled,
     Timeout,
@@ -31,7 +32,12 @@ pub struct Error {
 
 impl Error {
     pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), win32_code: None, source: None }
+        Self {
+            kind,
+            message: message.into(),
+            win32_code: None,
+            source: None,
+        }
     }
 
     pub(crate) fn last(kind: ErrorKind, operation: &str) -> Self {
@@ -58,8 +64,12 @@ impl Error {
         }
     }
 
-    pub fn kind(&self) -> ErrorKind { self.kind }
-    pub fn win32_code(&self) -> Option<u32> { self.win32_code }
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+    pub fn win32_code(&self) -> Option<u32> {
+        self.win32_code
+    }
 }
 
 impl fmt::Display for Error {

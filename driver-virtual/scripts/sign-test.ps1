@@ -17,10 +17,11 @@ if ([string]::IsNullOrWhiteSpace($Thumbprint)) {
     }
 }
 if ([string]::IsNullOrWhiteSpace($Thumbprint) -or $Thumbprint -notmatch '^[0-9A-Fa-f ]+$') {
-    throw 'Set COM_VIRTUAL_TEST_CERT_THUMBPRINT or provide the com-monitor thumbprint file.'
+    throw 'Set COM_VIRTUAL_TEST_CERT_THUMBPRINT or create the shared driver-installer thumbprint file.'
 }
 if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
-    $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) 'driver-virtual-installer'
+    $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) `
+        'driver-installer\drivers\virtual'
 }
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
 $Normalized = $Thumbprint.Replace(' ', '').ToUpperInvariant()

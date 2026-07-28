@@ -1,12 +1,12 @@
 [package]
-name = "serialport-monitor"
+name = "serialport-helper"
 version = "0.1.0"
 edition = "2024"
-description = "Windows x64 SDK for the com-monitor serial port monitoring driver"
+description = "Unified Windows x64 SDK for serial-port monitoring and virtual serial ports"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/laolaolulu/SerialPortHelper"
-keywords = ["serial", "windows", "driver", "monitor"]
+keywords = ["serial", "windows", "driver", "monitor", "virtual"]
 categories = ["api-bindings", "os::windows-apis"]
 include = ["src/**", "assets/**", "examples/**", "Cargo.toml", "README.md", "build.rs"]
 
@@ -26,5 +26,5 @@ windows-sys = { version = "0.61", features = [
 [build-dependencies]
 
 [[example]]
-name = "monitor"
+name = "helper"
 path = "examples/monitor.rs"

@@ -1,14 +1,19 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 #[cfg(not(all(windows, target_arch = "x86_64")))]
-compile_error!("serialport-monitor supports Windows x64 targets only");
+compile_error!("serialport-helper supports Windows x64 targets only");
 
 mod error;
 mod event;
 mod native;
+mod virtual_port;
 
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Direction, Event, EventFlags};
+pub use virtual_port::{
+    FrameChannel, MessageChannel, VirtualDriverVersion, VirtualFrame, VirtualFrameFlags,
+    VirtualMessage, VirtualPortInfo, VirtualPortState, VirtualPorts,
+};
 
 use event::parse_events;
 use native::*;
@@ -37,13 +42,17 @@ const SERVICE_NAME: &str = "com-monitor";
 const DEVICE_PATH: &str = r"\\.\com-monitor";
 const CLASS_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}";
+const VIRTUAL_BUS_SERVICE: &str = "com-virtual";
+const VIRTUAL_ROOT_KEY: &str = r"SYSTEM\CurrentControlSet\Enum\ROOT\COMVIRTUAL_BUS";
 
 #[derive(Debug, Clone)]
 pub struct Options {
     pub initialization_timeout: Duration,
     pub service_start_timeout: Duration,
-    pub read_buffer_size: usize,
+    pub monitor_read_buffer_size: usize,
+    pub virtual_read_buffer_size: usize,
     pub auto_install: bool,
+    pub force_reinstall: bool,
 }
 
 impl Default for Options {
@@ -51,8 +60,10 @@ impl Default for Options {
         Self {
             initialization_timeout: Duration::from_secs(30),
             service_start_timeout: Duration::from_secs(15),
-            read_buffer_size: 64 * 1024,
+            monitor_read_buffer_size: 64 * 1024,
+            virtual_read_buffer_size: 64 * 1024,
             auto_install: true,
+            force_reinstall: false,
         }
     }
 }
@@ -72,62 +83,103 @@ pub struct PortStatus {
     pub monitoring: bool,
 }
 
+pub struct Session {
+    monitor: Monitor,
+    virtual_ports: VirtualPorts,
+    installation_changed: bool,
+    restart_required: bool,
+}
+
+impl Session {
+    pub fn initialize(options: Options) -> Result<Self> {
+        let _guard = NamedMutex::acquire(
+            r"Global\SerialPort.Helper.Initialize",
+            options.initialization_timeout,
+        )?;
+        let mut installation_changed = false;
+        let mut restart_required = false;
+        if !installation_complete()? || options.force_reinstall {
+            if !options.auto_install {
+                return Err(Error::new(
+                    ErrorKind::NotInstalled,
+                    "the complete SerialPort.Helper driver suite is not installed",
+                ));
+            }
+            if !test_signing_enabled()? {
+                return Err(Error::new(
+                    ErrorKind::TestSigningRequired,
+                    "Windows is not booted in Test Signing mode",
+                ));
+            }
+            let exit_code = install_elevated(options.force_reinstall)?;
+            if exit_code != 0 && exit_code != 3010 {
+                return Err(Error::new(
+                    ErrorKind::InstallFailed,
+                    format!("unified driver installer exited with code {exit_code}"),
+                ));
+            }
+            installation_changed = true;
+            restart_required = exit_code == 3010;
+            if !installation_complete()? {
+                return Err(Error::new(
+                    ErrorKind::InstallFailed,
+                    "installer exited without producing a complete driver suite",
+                ));
+            }
+        }
+
+        ensure_service_running(options.service_start_timeout)?;
+        let monitor = Monitor::open(options.monitor_read_buffer_size)?;
+        let virtual_ports = match VirtualPorts::open(options.virtual_read_buffer_size) {
+            Ok(value) => value,
+            Err(error) => {
+                drop(monitor);
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            monitor,
+            virtual_ports,
+            installation_changed,
+            restart_required,
+        })
+    }
+
+    pub fn monitor(&self) -> &Monitor {
+        &self.monitor
+    }
+
+    pub fn virtual_ports(&self) -> &VirtualPorts {
+        &self.virtual_ports
+    }
+
+    pub fn installation_changed(&self) -> bool {
+        self.installation_changed
+    }
+
+    pub fn restart_required(&self) -> bool {
+        self.restart_required
+    }
+}
+
 pub struct Monitor {
     handle: HANDLE,
     read_buffer_size: usize,
     pending: Mutex<VecDeque<Event>>,
     version: DriverVersion,
-    installed_now: bool,
-    service_started_now: bool,
-    device_restart_recommended: bool,
 }
 
 unsafe impl Send for Monitor {}
 unsafe impl Sync for Monitor {}
 
 impl Monitor {
-    pub fn initialize(options: Options) -> Result<Self> {
-        if options.read_buffer_size < EVENT_HEADER_SIZE {
+    fn open(read_buffer_size: usize) -> Result<Self> {
+        if read_buffer_size < EVENT_HEADER_SIZE {
             return Err(Error::new(
                 ErrorKind::Protocol,
-                "read_buffer_size must be at least 120 bytes",
+                "monitor_read_buffer_size must be at least 120 bytes",
             ));
         }
-        let guard = NamedMutex::acquire(
-            r"Global\SerialPort.Monitor.Initialize",
-            options.initialization_timeout,
-        )?;
-
-        let mut installed_now = false;
-        let service_exists = service_exists()?;
-        let filter_registered = upper_filters_contains_service()?;
-        if !(service_exists && filter_registered) {
-            if service_exists || filter_registered {
-                return Err(Error::new(
-                    ErrorKind::InstallFailed,
-                    "a partial driver installation was detected; repair it explicitly before initializing",
-                ));
-            }
-            if !options.auto_install {
-                return Err(Error::new(ErrorKind::NotInstalled, "com-monitor is not installed"));
-            }
-            if !test_signing_enabled()? {
-                return Err(Error::new(
-                    ErrorKind::TestSigningRequired,
-                    "Windows is not booted in Test Signing mode; enable it and restart Windows",
-                ));
-            }
-            install_elevated()?;
-            if !installation_complete()? {
-                return Err(Error::new(
-                    ErrorKind::InstallFailed,
-                    "installer exited without producing a complete installation",
-                ));
-            }
-            installed_now = true;
-        }
-
-        let service_started_now = ensure_service_running(options.service_start_timeout)?;
         let path = wide(DEVICE_PATH);
         let handle = unsafe {
             CreateFileW(
@@ -166,33 +218,16 @@ impl Monitor {
                 ),
             ));
         }
-        drop(guard);
-
         Ok(Self {
             handle,
-            read_buffer_size: options.read_buffer_size,
+            read_buffer_size,
             pending: Mutex::new(VecDeque::new()),
             version,
-            installed_now,
-            service_started_now,
-            device_restart_recommended: installed_now,
         })
     }
 
     pub fn version(&self) -> DriverVersion {
         self.version
-    }
-
-    pub fn installed_now(&self) -> bool {
-        self.installed_now
-    }
-
-    pub fn service_started_now(&self) -> bool {
-        self.service_started_now
-    }
-
-    pub fn device_restart_recommended(&self) -> bool {
-        self.device_restart_recommended
     }
 
     pub fn add_port(&self, name: &str) -> Result<()> {
@@ -250,7 +285,11 @@ impl Monitor {
         }
         ioctl(
             self.handle,
-            if add { IOCTL_ADD_PORT } else { IOCTL_REMOVE_PORT },
+            if add {
+                IOCTL_ADD_PORT
+            } else {
+                IOCTL_REMOVE_PORT
+            },
             Some(&input),
             None,
         )
@@ -307,12 +346,7 @@ fn query_version(handle: HANDLE) -> Result<DriverVersion> {
     })
 }
 
-fn ioctl(
-    handle: HANDLE,
-    code: u32,
-    input: Option<&[u8]>,
-    output: Option<&mut [u8]>,
-) -> Result<()> {
+fn ioctl(handle: HANDLE, code: u32, input: Option<&[u8]>, output: Option<&mut [u8]>) -> Result<()> {
     let event = unsafe { CreateEventW(null(), TRUE, FALSE, null()) };
     if event.is_null() {
         return Err(Error::last(ErrorKind::Native, "CreateEventW"));
@@ -342,7 +376,8 @@ fn ioctl(
         let error = unsafe { GetLastError() };
         if error != ERROR_IO_PENDING {
             Err(Error::win32(ErrorKind::Native, "DeviceIoControl", error))
-        } else if unsafe { GetOverlappedResult(handle, &mut overlapped, &mut returned, TRUE) } == 0 {
+        } else if unsafe { GetOverlappedResult(handle, &mut overlapped, &mut returned, TRUE) } == 0
+        {
             Err(Error::last(ErrorKind::Native, "GetOverlappedResult"))
         } else {
             Ok(())
@@ -402,17 +437,27 @@ fn read_overlapped(
                 CloseHandle(event);
             }
             return Err(Error::new(
-                if is_cancelled { ErrorKind::Cancelled } else { ErrorKind::Timeout },
-                if is_cancelled { "event read cancelled" } else { "event read timed out" },
+                if is_cancelled {
+                    ErrorKind::Cancelled
+                } else {
+                    ErrorKind::Timeout
+                },
+                if is_cancelled {
+                    "event read cancelled"
+                } else {
+                    "event read timed out"
+                },
             ));
         }
     }
-    let success =
-        unsafe { GetOverlappedResult(handle, &mut overlapped, &mut transferred, FALSE) };
+    let success = unsafe { GetOverlappedResult(handle, &mut overlapped, &mut transferred, FALSE) };
     let result = if success == 0 {
         Err(Error::last(ErrorKind::Native, "GetOverlappedResult"))
     } else if transferred == 0 {
-        Err(Error::new(ErrorKind::Protocol, "driver returned an empty event stream"))
+        Err(Error::new(
+            ErrorKind::Protocol,
+            "driver returned an empty event stream",
+        ))
     } else {
         Ok(transferred as usize)
     };
@@ -423,24 +468,33 @@ fn read_overlapped(
 fn normalize_port(name: &str) -> Result<String> {
     let value = name.to_ascii_uppercase();
     let Some(number) = value.strip_prefix("COM") else {
-        return Err(Error::new(ErrorKind::InvalidPort, "port must be COM1 through COM256"));
+        return Err(Error::new(
+            ErrorKind::InvalidPort,
+            "port must be COM1 through COM256",
+        ));
     };
     let index: u16 = number
         .parse()
         .map_err(|_| Error::new(ErrorKind::InvalidPort, "port must be COM1 through COM256"))?;
     if !(1..=256).contains(&index) || value != format!("COM{index}") {
-        return Err(Error::new(ErrorKind::InvalidPort, "port must be COM1 through COM256"));
+        return Err(Error::new(
+            ErrorKind::InvalidPort,
+            "port must be COM1 through COM256",
+        ));
     }
     Ok(value)
 }
 
 fn installation_complete() -> Result<bool> {
-    Ok(service_exists()? && upper_filters_contains_service()?)
+    Ok(service_exists(SERVICE_NAME)?
+        && service_exists(VIRTUAL_BUS_SERVICE)?
+        && upper_filters_contains_service()?
+        && registry_key_exists(VIRTUAL_ROOT_KEY))
 }
 
-fn service_exists() -> Result<bool> {
+fn service_exists(service_name: &str) -> Result<bool> {
     let manager = ScHandle::manager()?;
-    let name = wide(SERVICE_NAME);
+    let name = wide(service_name);
     let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
     if service.is_null() {
         let error = unsafe { GetLastError() };
@@ -452,6 +506,26 @@ fn service_exists() -> Result<bool> {
     }
     unsafe { CloseServiceHandle(service) };
     Ok(true)
+}
+
+fn registry_key_exists(path: &str) -> bool {
+    let path = wide(path);
+    let mut key = null_mut();
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+    };
+    if status == ERROR_SUCCESS {
+        unsafe { RegCloseKey(key) };
+        true
+    } else {
+        false
+    }
 }
 
 fn upper_filters_contains_service() -> Result<bool> {
@@ -512,8 +586,7 @@ fn upper_filters_contains_service() -> Result<bool> {
 fn ensure_service_running(timeout: Duration) -> Result<bool> {
     let manager = ScHandle::manager()?;
     let name = wide(SERVICE_NAME);
-    let query_raw =
-        unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
+    let query_raw = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
     if query_raw.is_null() {
         return Err(Error::last(ErrorKind::ServiceStartFailed, "OpenServiceW"));
     }
@@ -628,13 +701,18 @@ fn test_signing_enabled() -> Result<bool> {
     Ok(information.options & 0x2 != 0)
 }
 
-fn install_elevated() -> Result<()> {
+fn install_elevated(force_reinstall: bool) -> Result<u32> {
     let directory = extract_assets()?;
     let script = directory.join("install.ps1");
     let parameters = format!(
-        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" -PackageDirectory \"{}\"",
+        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" -PackageDirectory \"{}\" -NonInteractive{}",
         script.display(),
-        directory.display()
+        directory.display(),
+        if force_reinstall {
+            " -ForceReinstall"
+        } else {
+            ""
+        },
     );
     let file = wide("powershell.exe");
     let verb = wide("runas");
@@ -667,13 +745,7 @@ fn install_elevated() -> Result<()> {
     if got_code == 0 {
         return Err(Error::last(ErrorKind::InstallFailed, "GetExitCodeProcess"));
     }
-    if exit_code != 0 {
-        return Err(Error::new(
-            ErrorKind::InstallFailed,
-            format!("driver installer exited with code {exit_code}"),
-        ));
-    }
-    Ok(())
+    Ok(exit_code)
 }
 
 fn extract_assets() -> Result<PathBuf> {
@@ -682,12 +754,15 @@ fn extract_assets() -> Result<PathBuf> {
         .unwrap_or_default()
         .as_nanos();
     let directory = std::env::temp_dir()
-        .join("SerialPort.Monitor")
+        .join("SerialPort.Helper")
         .join(format!("{}-{suffix:x}", std::process::id()));
     fs::create_dir_all(&directory)
         .map_err(|error| Error::io(ErrorKind::InstallFailed, "create asset directory", error))?;
     for (name, bytes) in [
-        ("install.ps1", include_bytes!("../assets/install.ps1").as_slice()),
+        (
+            "install.ps1",
+            include_bytes!("../assets/install.ps1").as_slice(),
+        ),
         (
             "uninstall.ps1",
             include_bytes!("../assets/uninstall.ps1").as_slice(),
@@ -696,11 +771,54 @@ fn extract_assets() -> Result<PathBuf> {
             "restart-ports.ps1",
             include_bytes!("../assets/restart-ports.ps1").as_slice(),
         ),
-        ("com_monitor.inf", include_bytes!("../assets/com_monitor.inf").as_slice()),
-        ("com_monitor.sys", include_bytes!("../assets/com_monitor.sys").as_slice()),
-        ("com_monitor.cat", include_bytes!("../assets/com_monitor.cat").as_slice()),
+        (
+            "driver-test.cer",
+            include_bytes!("../assets/driver-test.cer").as_slice(),
+        ),
+        (
+            "drivers/monitor/com_monitor.inf",
+            include_bytes!("../assets/drivers/monitor/com_monitor.inf").as_slice(),
+        ),
+        (
+            "drivers/monitor/com_monitor.sys",
+            include_bytes!("../assets/drivers/monitor/com_monitor.sys").as_slice(),
+        ),
+        (
+            "drivers/monitor/com_monitor.cat",
+            include_bytes!("../assets/drivers/monitor/com_monitor.cat").as_slice(),
+        ),
+        (
+            "drivers/virtual/com_virtual_bus.inf",
+            include_bytes!("../assets/drivers/virtual/com_virtual_bus.inf").as_slice(),
+        ),
+        (
+            "drivers/virtual/com_virtual.sys",
+            include_bytes!("../assets/drivers/virtual/com_virtual.sys").as_slice(),
+        ),
+        (
+            "drivers/virtual/com_virtual_bus.cat",
+            include_bytes!("../assets/drivers/virtual/com_virtual_bus.cat").as_slice(),
+        ),
+        (
+            "drivers/virtual/com_virtual_port.inf",
+            include_bytes!("../assets/drivers/virtual/com_virtual_port.inf").as_slice(),
+        ),
+        (
+            "drivers/virtual/com_virtual_port.sys",
+            include_bytes!("../assets/drivers/virtual/com_virtual_port.sys").as_slice(),
+        ),
+        (
+            "drivers/virtual/com_virtual_port.cat",
+            include_bytes!("../assets/drivers/virtual/com_virtual_port.cat").as_slice(),
+        ),
     ] {
-        fs::write(directory.join(name), bytes)
+        let target = directory.join(name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                Error::io(ErrorKind::InstallFailed, "create asset subdirectory", error)
+            })?;
+        }
+        fs::write(target, bytes)
             .map_err(|error| Error::io(ErrorKind::InstallFailed, "extract driver asset", error))?;
     }
     Ok(directory)
@@ -775,8 +893,7 @@ fn read_utf16(bytes: &[u8]) -> Result<String> {
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .take_while(|value| *value != 0)
         .collect();
-    String::from_utf16(&words)
-        .map_err(|_| Error::new(ErrorKind::Protocol, "invalid UTF-16 field"))
+    String::from_utf16(&words).map_err(|_| Error::new(ErrorKind::Protocol, "invalid UTF-16 field"))
 }
 
 #[cfg(test)]

@@ -7,6 +7,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\SerialPort.Monitor.csproj" />
+    <ProjectReference Include="..\SerialPort.Helper.csproj" />
   </ItemGroup>
 </Project>

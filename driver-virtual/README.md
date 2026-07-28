@@ -23,7 +23,8 @@ rustup target add x86_64-pc-windows-msvc
 .\scripts\sign-test.ps1
 ```
 
-打包输出位于 `C:\SerialPortHelper\driver-virtual-installer`。签名脚本优先使用
+打包输出位于统一安装包
+`C:\SerialPortHelper\driver-installer\drivers\virtual`。签名脚本优先使用
 `COM_VIRTUAL_TEST_CERT_THUMBPRINT`，否则读取现有
 `driver-installer\com-monitor-test-thumbprint.txt`，因此与 `com-monitor`
 使用同一测试证书。
@@ -31,11 +32,11 @@ rustup target add x86_64-pc-windows-msvc
 管理员 PowerShell：
 
 ```powershell
-C:\SerialPortHelper\driver-virtual-installer\install.ps1 -TrustTestCertificate
-C:\SerialPortHelper\driver-virtual-installer\uninstall.ps1
+C:\SerialPortHelper\driver-installer\install.ps1
+C:\SerialPortHelper\driver-installer\uninstall.ps1
 ```
 
-`-TrustTestCertificate` 只导入与两个 CAT 签名者一致的公共 `.cer` 到本机 Root 和
+统一安装器会验证三个 CAT 使用同一签名者，并只导入匹配的公共 `.cer` 到本机 Root 和
 TrustedPublisher，不复制或导入 PFX 私钥。
 
 ## 控制接口
@@ -55,7 +56,7 @@ CreateFileW(L"\\\\.\\com-virtual", ...);
 - `QUERY_PORTS`
 
 完整帧格式和调用约束见 `docs\protocol.md`。构建脚本会把头文件和协议文档一并复制到
-`driver-virtual-installer`。
+`driver-installer`。
 
 数据控制端必须先声明数据通道。同一时刻只有一个数据控制端；管理 IOCTL
 仍可由其他句柄调用。第三方程序写入 COMx 的数据通过控制句柄 `ReadFile`

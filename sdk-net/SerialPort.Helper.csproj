@@ -5,10 +5,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <PackageId>SerialPort.Monitor</PackageId>
+    <PackageId>SerialPort.Helper</PackageId>
+    <AssemblyName>SerialPort.Helper</AssemblyName>
+    <RootNamespace>SerialPort.Helper</RootNamespace>
     <Version>0.1.0</Version>
     <Authors>laolaolulu</Authors>
-    <Description>Windows x64 SDK for the com-monitor serial port monitoring driver.</Description>
+    <Description>Unified Windows x64 SDK for serial-port monitoring and virtual serial ports.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
@@ -17,15 +19,22 @@
   <ItemGroup>
     <Compile Remove="examples\**\*.cs" />
     <None Remove="examples\**\*" />
-    <EmbeddedResource Include="DriverAssets\install.ps1" LogicalName="SerialPort.Monitor.DriverAssets.install.ps1" />
-    <EmbeddedResource Include="DriverAssets\uninstall.ps1" LogicalName="SerialPort.Monitor.DriverAssets.uninstall.ps1" />
-    <EmbeddedResource Include="DriverAssets\restart-ports.ps1" LogicalName="SerialPort.Monitor.DriverAssets.restart-ports.ps1" />
-    <EmbeddedResource Include="DriverAssets\com_monitor.inf" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.inf" />
-    <EmbeddedResource Include="DriverAssets\com_monitor.sys" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.sys" />
-    <EmbeddedResource Include="DriverAssets\com_monitor.cat" LogicalName="SerialPort.Monitor.DriverAssets.com_monitor.cat" />
+    <EmbeddedResource Include="DriverAssets\install.ps1" LogicalName="SerialPort.Helper.DriverAssets.install.ps1" />
+    <EmbeddedResource Include="DriverAssets\uninstall.ps1" LogicalName="SerialPort.Helper.DriverAssets.uninstall.ps1" />
+    <EmbeddedResource Include="DriverAssets\restart-ports.ps1" LogicalName="SerialPort.Helper.DriverAssets.restart-ports.ps1" />
+    <EmbeddedResource Include="DriverAssets\driver-test.cer" LogicalName="SerialPort.Helper.DriverAssets.driver-test.cer" />
+    <EmbeddedResource Include="DriverAssets\drivers\monitor\com_monitor.inf" LogicalName="SerialPort.Helper.DriverAssets.drivers.monitor.com_monitor.inf" />
+    <EmbeddedResource Include="DriverAssets\drivers\monitor\com_monitor.sys" LogicalName="SerialPort.Helper.DriverAssets.drivers.monitor.com_monitor.sys" />
+    <EmbeddedResource Include="DriverAssets\drivers\monitor\com_monitor.cat" LogicalName="SerialPort.Helper.DriverAssets.drivers.monitor.com_monitor.cat" />
+    <EmbeddedResource Include="DriverAssets\drivers\virtual\com_virtual_bus.inf" LogicalName="SerialPort.Helper.DriverAssets.drivers.virtual.com_virtual_bus.inf" />
+    <EmbeddedResource Include="DriverAssets\drivers\virtual\com_virtual.sys" LogicalName="SerialPort.Helper.DriverAssets.drivers.virtual.com_virtual.sys" />
+    <EmbeddedResource Include="DriverAssets\drivers\virtual\com_virtual_bus.cat" LogicalName="SerialPort.Helper.DriverAssets.drivers.virtual.com_virtual_bus.cat" />
+    <EmbeddedResource Include="DriverAssets\drivers\virtual\com_virtual_port.inf" LogicalName="SerialPort.Helper.DriverAssets.drivers.virtual.com_virtual_port.inf" />
+    <EmbeddedResource Include="DriverAssets\drivers\virtual\com_virtual_port.sys" LogicalName="SerialPort.Helper.DriverAssets.drivers.virtual.com_virtual_port.sys" />
+    <EmbeddedResource Include="DriverAssets\drivers\virtual\com_virtual_port.cat" LogicalName="SerialPort.Helper.DriverAssets.drivers.virtual.com_virtual_port.cat" />
     <None Include="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="SerialPort.Monitor.Tests" />
+    <InternalsVisibleTo Include="SerialPort.Helper.Tests" />
   </ItemGroup>
 </Project>

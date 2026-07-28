@@ -1,0 +1,62 @@
+; com-monitor KMDF Ports-class upper filter.
+; This is a primitive driver package. scripts\install.ps1 preserves and updates
+; the Ports class UpperFilters REG_MULTI_SZ value, then existing Ports devices
+; must be restarted (or Windows rebooted) to attach the filter.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Ports
+ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+DriverVer = 07/28/2026,11.5.14.55
+CatalogFile = com_monitor.cat
+PnpLockDown = 1
+
+[DestinationDirs]
+ComMonitor.CopyFiles = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+com_monitor.sys = 1
+
+[DefaultInstall.NTamd64]
+CopyFiles = ComMonitor.CopyFiles
+
+[DefaultInstall.NTamd64.Services]
+AddService = com-monitor,0x00000002,ComMonitor.Service
+
+[DefaultInstall.NTamd64.Wdf]
+KmdfService = com-monitor,ComMonitor.Wdf
+
+[ComMonitor.CopyFiles]
+com_monitor.sys
+
+[ComMonitor.Service]
+DisplayName    = %ServiceDescription%
+Description    = %ServiceDescription%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %13%\com_monitor.sys
+AddReg         = ComMonitor.Service.WdfBinding
+
+; Fallback for primitive-driver installation paths that do not materialize
+; the companion .Wdf section. The installer fills in the runtime major/minor.
+[ComMonitor.Service.WdfBinding]
+HKR,"Parameters\Wdf","KmdfLibraryVersion",0x00000000,"1.25"
+
+[ComMonitor.Wdf]
+KmdfLibraryVersion = 1.25
+
+[ComMonitor.PortsClassFilter]
+AddReg = ComMonitor.PortsClassFilter.AddReg
+
+[ComMonitor.PortsClassFilter.AddReg]
+HKR,,"UpperFilters",0x00010008,"com-monitor"
+
+[Strings]
+ProviderName       = "laolaolulu"
+DiskName           = "com-monitor installation media"
+ServiceDescription = "com-monitor KMDF global serial-port upper filter"

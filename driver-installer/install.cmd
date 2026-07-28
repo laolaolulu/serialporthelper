@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title com-monitor driver installer
+title SerialPort.Helper driver installer
 
 fltmc >nul 2>&1
 if errorlevel 1 (
@@ -14,7 +14,7 @@ if errorlevel 1 (
     exit /b
 )
 
-echo Installing com-monitor...
+echo Installing the SerialPort.Helper driver suite...
 echo.
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*
 set "INSTALL_RESULT=%ERRORLEVEL%"
@@ -23,7 +23,7 @@ echo.
 if "%INSTALL_RESULT%"=="0" (
     echo Installation completed successfully.
 ) else if "%INSTALL_RESULT%"=="3010" (
-    echo Installation requires a Windows restart. Restart, then run this installer again.
+    echo Installation completed and requires a Windows restart.
 ) else (
     echo Installation failed with exit code %INSTALL_RESULT%.
 )

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title com-monitor driver uninstaller
+title SerialPort.Helper driver uninstaller
 
 fltmc >nul 2>&1
 if errorlevel 1 (
@@ -14,9 +14,9 @@ if errorlevel 1 (
     exit /b
 )
 
-echo Uninstalling com-monitor...
+echo Uninstalling the SerialPort.Helper driver suite...
 echo.
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1" -RestartPorts -DeleteService %*
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1" -RestartPorts %*
 set "UNINSTALL_RESULT=%ERRORLEVEL%"
 
 echo.

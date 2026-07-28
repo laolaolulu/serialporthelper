@@ -1,44 +1,29 @@
-use serialport_monitor::{Monitor, Options};
+use serialport_helper::{Options, Session};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let port = std::env::args()
+    let requested = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "COM4".to_owned())
-        .to_uppercase();
-    let monitor = Monitor::initialize(Options::default())?;
-    monitor.add_port(&port)?;
-    println!("Monitoring {port} with the Rust SDK. Ctrl+C to stop.");
+        .map(|value| value.parse::<u16>())
+        .transpose()?;
+    let session = Session::initialize(Options::default())?;
+    let port = session.virtual_ports().create_port(requested)?;
+    session.monitor().add_port(&port.name())?;
+    println!(
+        "Created {}; restart required: {}",
+        port.name(),
+        session.restart_required()
+    );
 
-    for event in monitor.events() {
+    let data = session.virtual_ports().open_message_channel()?;
+    data.write(port.port, b"hello from serialport-helper")?;
+    for event in session.monitor().events() {
         let event = event?;
-        let hex = event
-            .payload
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let ascii: String = event
-            .payload
-            .iter()
-            .map(|byte| {
-                if byte.is_ascii_graphic() || *byte == b' ' {
-                    char::from(*byte)
-                } else {
-                    '.'
-                }
-            })
-            .collect();
         println!(
-            "#{} {} {:?} {}/{} byte(s) pid={} status=0x{:08X}\n  HEX: {}\n  ASCII: {}",
+            "#{} {} {:?} {} byte(s)",
             event.sequence,
             event.port_name,
             event.direction,
             event.payload.len(),
-            event.original_size,
-            event.process_id,
-            event.status as u32,
-            hex,
-            ascii,
         );
     }
     Ok(())

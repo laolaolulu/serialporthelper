@@ -1,0 +1,63 @@
+; com-virtual KMDF Ports-class presentation driver.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Ports
+ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+DriverVer = 07/28/2026,14.29.35.468
+CatalogFile = com_virtual_port.cat
+PnpLockDown = 1
+
+[Manufacturer]
+%ManufacturerName% = Models,NTamd64.10.0...18362
+
+[Models.NTamd64.10.0...18362]
+%PortDeviceName% = Port.Install,COMVIRTUAL\PORT
+
+[DestinationDirs]
+Port.CopyFiles = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+com_virtual_port.sys = 1
+
+[Port.Install.NT]
+CopyFiles = Port.CopyFiles
+
+[Port.Install.NT.HW]
+AddReg = Port.Hardware
+
+[Port.Install.NT.Services]
+AddService = com-virtual-port,0x00000002,Port.Service
+
+[Port.Install.NT.Wdf]
+KmdfService = com-virtual-port,Port.Wdf
+
+[Port.CopyFiles]
+com_virtual_port.sys
+
+[Port.Hardware]
+HKR,,DeviceType,0x00010001,0x0000001b
+HKR,,PortSubClass,0x00000001,01
+
+[Port.Service]
+DisplayName   = %PortServiceName%
+Description   = %PortServiceName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\com_virtual_port.sys
+
+[Port.Wdf]
+KmdfLibraryVersion = 1.25
+
+[Strings]
+ProviderName     = "laolaolulu"
+ManufacturerName = "laolaolulu"
+DiskName         = "com-virtual installation media"
+PortDeviceName   = "com-virtual"
+PortServiceName  = "com-virtual KMDF serial port"
+

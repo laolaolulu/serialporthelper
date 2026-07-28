@@ -72,7 +72,8 @@ try {
     }
 
     $BuildDirectory = Join-Path $ProjectRoot "target\$TargetTriple\$Configuration"
-    $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) 'driver-installer'
+    $PackageDirectory = Join-Path (Split-Path -Parent $ProjectRoot) `
+        'driver-installer\drivers\monitor'
     New-Item -ItemType Directory -Force -Path $PackageDirectory | Out-Null
     Copy-Item -Force (Join-Path $BuildDirectory 'com_monitor.dll') `
         (Join-Path $PackageDirectory 'com_monitor.sys')
@@ -129,7 +130,7 @@ try {
         }
     }
 
-    Write-Host "Package created at $PackageDirectory"
+    Write-Host "Monitor package created at $PackageDirectory"
     if (-not $SkipInf2Cat) {
         Write-Host 'The generated catalog is unsigned; sign it before installation.'
     }

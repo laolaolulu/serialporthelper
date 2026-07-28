@@ -72,7 +72,7 @@ cargo make default --target x86_64-pc-windows-msvc
 InfVerif/Inf2Cat，并生成：
 
 ```text
-..\driver-installer
+..\driver-installer\drivers\monitor
 ```
 
 Inf2Cat 生成的 catalog 默认没有签名。安装前必须使用受目标机器信任的代码签名
@@ -97,7 +97,7 @@ $env:COM_MONITOR_TEST_CERT_THUMBPRINT = Get-Content `
 cargo make sign-test
 ```
 
-公开证书保存在 `driver-installer\com-monitor-test.cer`，带私钥的 PFX 保存在
+公开证书保存在 `driver-installer\driver-test.cer`，带私钥的 PFX 保存在
 `driver-installer\com-monitor-test.pfx`，私钥同时位于当前用户的 `Personal`
 证书库。脚本还会把公开证书加入本机 Trusted Root 和 Trusted Publishers。
 PFX 使用项目约定密码；该证书只能用于测试环境，请勿提交到源码仓库。
@@ -110,10 +110,12 @@ PFX 使用项目约定密码；该证书只能用于测试环境，请勿提交�
 C:\SerialPortHelper\driver-installer\install.ps1
 ```
 
-安装脚本通过 INF 安装 KMDF 内核服务，再使用
+该入口会把 `com-monitor`、`com-virtual` 和 `com-virtual-port` 作为一个整体安装。
+它先通过 INF 安装 monitor KMDF 内核服务，再使用
 `SetupDiOpenClassRegKey + SetupInstallFromInfSection(SPINST_REGISTRY)`，以 Ports
 class key 作为 `RelativeKeyRoot` 应用 INF 中的 `HKR UpperFilters` AddReg 段。
-`FLG_ADDREG_APPEND` 不会覆盖现有过滤器。最后需要重启 Windows；如果
+`FLG_ADDREG_APPEND` 不会覆盖现有过滤器；随后预安装虚拟端口驱动并创建虚拟根总线。
+最后需要重启 Windows；如果
 当前所有串口都允许暂时断开，也可显式执行：
 
 ```powershell
@@ -127,17 +129,15 @@ C:\SerialPortHelper\driver-installer\install.ps1 -RestartPorts
 C:\SerialPortHelper\driver-installer\restart-ports.ps1
 ```
 
-卸载时先从类过滤器列表删除，再重启端口或 Windows：
+卸载会先删除虚拟端口和总线，再移除类过滤器、服务和全部 Driver Store 包：
 
 ```powershell
 C:\SerialPortHelper\driver-installer\uninstall.ps1
-# 重启之后，如需删除服务：
-C:\SerialPortHelper\driver-installer\uninstall.ps1 -DeleteService
+C:\SerialPortHelper\driver-installer\uninstall.ps1 -RestartPorts
 ```
 
-安装脚本会同时检查服务项和 Ports 类 `UpperFilters`。如果已经安装，它会询问是否
-重新安装；确认后按“卸载 → 安装”的顺序执行。自动化环境可使用
-`-ForceReinstall` 跳过询问。
+完整套件已安装时脚本为幂等操作；发现部分安装或指定 `-ForceReinstall` 时，会先全量
+卸载再安装。任何安装步骤失败都会触发整套清理。
 
 安装器还会根据本机 `Wdf01000` runtime 补齐
 `Services\com-monitor\Parameters\Wdf`。这是为兼容部分不会为 primitive driver

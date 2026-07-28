@@ -17,8 +17,12 @@ pub struct EventFlags(u32);
 impl EventFlags {
     pub const TRUNCATED: Self = Self(1);
     pub const READER_OVERFLOW: Self = Self(2);
-    pub fn bits(self) -> u32 { self.0 }
-    pub fn contains(self, other: Self) -> bool { self.0 & other.0 == other.0 }
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
