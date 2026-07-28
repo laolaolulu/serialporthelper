@@ -1,12 +1,15 @@
 [CmdletBinding()]
 param(
     [string]$Subject = 'CN=laolaolulu',
-    [string]$OutputDirectory = 'C:\SerialPortHelper\driver-installer',
+    [string]$OutputDirectory = '',
     [string]$PfxPassword = 'REDACTED',
     [switch]$ForceNew
 )
 
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    $OutputDirectory = $PSScriptRoot
+}
 
 $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)

@@ -91,9 +91,9 @@ cargo make sign-test
 如需在本机生成专用测试证书（管理员 PowerShell）：
 
 ```powershell
-C:\SerialPortHelper\driver-installer\create-test-certificate.ps1
+E:\lipeng\SerialPortHelper\driver-installer\create-test-certificate.ps1
 $env:COM_MONITOR_TEST_CERT_THUMBPRINT = Get-Content `
-    C:\SerialPortHelper\driver-installer\com-monitor-test-thumbprint.txt
+    E:\lipeng\SerialPortHelper\driver-installer\com-monitor-test-thumbprint.txt
 cargo make sign-test
 ```
 

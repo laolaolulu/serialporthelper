@@ -12,8 +12,17 @@ wdk_build::cargo_make::load_rust_driver_makefile()?
 
 [tasks.driver-check]
 description = "Checks the x64 KMDF driver."
-command = "cargo"
-args = ["check", "--target", "x86_64-pc-windows-msvc"]
+command = "powershell.exe"
+args = [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\build.ps1",
+    "-Configuration",
+    "debug",
+    "-CheckOnly",
+]
 
 [tasks.driver-package]
 description = "Builds, stamps, verifies, and catalogs the x64 driver package."

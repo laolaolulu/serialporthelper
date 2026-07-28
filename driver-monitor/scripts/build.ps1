@@ -2,6 +2,7 @@
 param(
     [ValidateSet('debug', 'release')]
     [string]$Configuration = 'release',
+    [switch]$CheckOnly,
     [switch]$SkipInfVerif,
     [switch]$SkipInf2Cat
 )
@@ -9,16 +10,65 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $TargetTriple = 'x86_64-pc-windows-msvc'
-$CargoArguments = @('build', '--target', $TargetTriple)
-if ($Configuration -eq 'release') {
+$CargoArguments = @($(if ($CheckOnly) { 'check' } else { 'build' }), '--target', $TargetTriple)
+if (-not $CheckOnly -and $Configuration -eq 'release') {
     $CargoArguments += '--release'
+}
+
+if ([string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH) -or
+    -not (Test-Path (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+    $LibClang = @(
+        (Join-Path $env:ProgramFiles 'LLVM\bin\libclang.dll')
+        (Join-Path ${env:ProgramFiles(x86)} 'LLVM\bin\libclang.dll')
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $LibClang) {
+        throw 'libclang.dll was not found. Install LLVM or set LIBCLANG_PATH to its bin directory.'
+    }
+    $env:LIBCLANG_PATH = Split-Path -Parent $LibClang
+}
+
+# A standalone WDK can be newer than the installed Windows SDK. In that case
+# its kernel CRT may include shared SDK headers that only exist in the older,
+# complete SDK. Give bindgen those compatible shared/UCRT fallback paths.
+$KitsInclude = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include'
+$KernelHeaders = Get-ChildItem -Path $KitsInclude -Directory |
+    Where-Object { Test-Path (Join-Path $_.FullName 'km\crt') } |
+    Sort-Object { [version]$_.Name } -Descending |
+    Select-Object -First 1
+if ($KernelHeaders -and
+    -not (Test-Path (Join-Path $KernelHeaders.FullName 'shared\specstrings.h'))) {
+    $SdkHeaders = Get-ChildItem -Path $KitsInclude -Directory |
+        Where-Object {
+            (Test-Path (Join-Path $_.FullName 'shared\specstrings.h')) -and
+            (Test-Path (Join-Path $_.FullName 'ucrt'))
+        } |
+        Sort-Object { [version]$_.Name } -Descending |
+        Select-Object -First 1
+    if (-not $SdkHeaders) {
+        throw "WDK $($KernelHeaders.Name) is missing shared SDK headers, and no complete Windows SDK fallback was found."
+    }
+
+    $FallbackArgs = @(
+        "-I`"$($SdkHeaders.FullName)\shared`""
+        "-I`"$($SdkHeaders.FullName)\ucrt`""
+    ) -join ' '
+    $env:BINDGEN_EXTRA_CLANG_ARGS = @(
+        $env:BINDGEN_EXTRA_CLANG_ARGS
+        $FallbackArgs
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object {
+        $_.Trim()
+    }
+    $env:BINDGEN_EXTRA_CLANG_ARGS = $env:BINDGEN_EXTRA_CLANG_ARGS -join ' '
 }
 
 Push-Location $ProjectRoot
 try {
     & cargo @CargoArguments
     if ($LASTEXITCODE -ne 0) {
-        throw "cargo build failed with exit code $LASTEXITCODE"
+        throw "cargo $($CargoArguments[0]) failed with exit code $LASTEXITCODE"
+    }
+    if ($CheckOnly) {
+        return
     }
 
     $BuildDirectory = Join-Path $ProjectRoot "target\$TargetTriple\$Configuration"

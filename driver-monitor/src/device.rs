@@ -140,6 +140,35 @@ unsafe fn read_port_index(device: WDFDEVICE) -> Option<u16> {
         return None;
     }
 
+    let mut port_index = unsafe { query_port_index(device_key) };
+    if port_index.is_none() {
+        let subkey_text = wide_null("Device Parameters");
+        let mut subkey_name = unicode_string(&subkey_text);
+        let mut parameters_key: WDFKEY = core::ptr::null_mut();
+        // SAFETY: device_key is open and parameters_key is a valid output.
+        let status = unsafe {
+            call_unsafe_wdf_function_binding!(
+                WdfRegistryOpenKey,
+                device_key,
+                &mut subkey_name,
+                KEY_READ,
+                WDF_NO_OBJECT_ATTRIBUTES,
+                &mut parameters_key,
+            )
+        };
+        if nt_success(status) {
+            port_index = unsafe { query_port_index(parameters_key) };
+            // SAFETY: parameters_key is no longer needed.
+            unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, parameters_key) };
+        }
+    }
+
+    // SAFETY: device_key is no longer needed.
+    unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, device_key) };
+    port_index
+}
+
+unsafe fn query_port_index(key: WDFKEY) -> Option<u16> {
     let value_text = wide_null("PortName");
     let mut value_name = unicode_string(&value_text);
     let mut buffer = [0u16; PORT_NAME_CHARS];
@@ -152,14 +181,12 @@ unsafe fn read_port_index(device: WDFDEVICE) -> Option<u16> {
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfRegistryQueryUnicodeString,
-            device_key,
+            key,
             &mut value_name,
             core::ptr::null_mut(),
             &mut port_name,
         )
     };
-    // SAFETY: device_key is no longer needed.
-    unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, device_key) };
     if !nt_success(status) {
         return None;
     }

@@ -35,7 +35,9 @@ $Certificate = Get-ChildItem -Path Cert:\CurrentUser\My, Cert:\LocalMachine\My `
     Where-Object { $_.Thumbprint -eq $NormalizedThumbprint } |
     Select-Object -First 1
 if (-not $Certificate) {
-    throw "Certificate $NormalizedThumbprint was not found in CurrentUser/My or LocalMachine/My."
+    $CertificateScript = Join-Path (Split-Path -Parent $ProjectRoot) `
+        'driver-installer\create-test-certificate.ps1'
+    throw "Certificate $NormalizedThumbprint was not found in CurrentUser/My or LocalMachine/My. Run '$CertificateScript -ForceNew' from an elevated PowerShell window, then retry cargo make sign-test."
 }
 if (-not $Certificate.HasPrivateKey) {
     throw 'The selected certificate does not have an accessible private key.'

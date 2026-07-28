@@ -19,9 +19,16 @@ try
     }
 
     await foreach (var item in monitor.ReadEventsAsync())
+    {
+        var hex = Convert.ToHexString(item.Payload);
+        var ascii = new string(item.Payload
+            .Select(value => value is >= 0x20 and <= 0x7E ? (char)value : '.')
+            .ToArray());
         Console.WriteLine(
             $"#{item.Sequence} {item.PortName} {item.Direction} " +
-            $"{item.Payload.Length}/{item.OriginalSize} byte(s)");
+            $"{item.Payload.Length}/{item.OriginalSize} byte(s) " +
+            $"HEX={hex} ASCII={ascii}");
+    }
 }
 catch (MonitorException exception)
 {

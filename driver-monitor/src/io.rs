@@ -6,9 +6,10 @@ use core::sync::atomic::Ordering;
 
 use wdk::nt_success;
 use wdk_sys::{
-    _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, NTSTATUS, PVOID, STATUS_SUCCESS,
-    WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDF_REQUEST_COMPLETION_PARAMS, WDFDEVICE,
-    WDFIOTARGET, WDFOBJECT, WDFQUEUE, WDFREQUEST, call_unsafe_wdf_function_binding,
+    _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_REQUEST_SEND_OPTIONS_FLAGS, _WDF_TRI_STATE, NTSTATUS, PVOID,
+    STATUS_SUCCESS, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDF_REQUEST_COMPLETION_PARAMS,
+    WDF_REQUEST_SEND_OPTIONS, WDFDEVICE, WDFIOTARGET, WDFOBJECT, WDFQUEUE, WDFREQUEST,
+    call_unsafe_wdf_function_binding,
 };
 
 use crate::abi::{Direction, MAX_PAYLOAD};
@@ -16,6 +17,10 @@ use crate::ring::EVENT_RING;
 use crate::{complete_request, get_filter_device_context, get_request_context};
 
 crate::wdf_size_const!(WDF_IO_QUEUE_CONFIG_SIZE, WDF_IO_QUEUE_CONFIG);
+crate::wdf_size_const!(
+    WDF_REQUEST_SEND_OPTIONS_SIZE,
+    WDF_REQUEST_SEND_OPTIONS
+);
 
 pub(crate) fn create_filter_queue(device: WDFDEVICE) -> NTSTATUS {
     let mut config = WDF_IO_QUEUE_CONFIG {
@@ -25,9 +30,6 @@ pub(crate) fn create_filter_queue(device: WDFDEVICE) -> NTSTATUS {
         DefaultQueue: 1,
         EvtIoRead: Some(evt_io_read),
         EvtIoWrite: Some(evt_io_write),
-        EvtIoDeviceControl: Some(evt_io_device_control),
-        EvtIoInternalDeviceControl: Some(evt_io_internal_device_control),
-        EvtIoDefault: Some(evt_io_default),
         ..WDF_IO_QUEUE_CONFIG::default()
     };
     config.Settings.Parallel.NumberOfPresentedRequests = u32::MAX;
@@ -62,39 +64,6 @@ extern "C" fn evt_io_write(queue: WDFQUEUE, request: WDFREQUEST, length: usize) 
     unsafe {
         let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
         capture_write(device, request, length);
-        forward_request(device, request);
-    }
-}
-
-extern "C" fn evt_io_device_control(
-    queue: WDFQUEUE,
-    request: WDFREQUEST,
-    _output_size: usize,
-    _input_size: usize,
-    _ioctl: u32,
-) {
-    unsafe {
-        let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
-        forward_request(device, request);
-    }
-}
-
-extern "C" fn evt_io_internal_device_control(
-    queue: WDFQUEUE,
-    request: WDFREQUEST,
-    _output_size: usize,
-    _input_size: usize,
-    _ioctl: u32,
-) {
-    unsafe {
-        let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
-        forward_request(device, request);
-    }
-}
-
-extern "C" fn evt_io_default(queue: WDFQUEUE, request: WDFREQUEST) {
-    unsafe {
-        let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
         forward_request(device, request);
     }
 }
@@ -237,11 +206,17 @@ unsafe fn forward_request(device: WDFDEVICE, request: WDFREQUEST) {
     unsafe {
         call_unsafe_wdf_function_binding!(WdfRequestFormatRequestUsingCurrentType, request);
     }
+    let mut options = WDF_REQUEST_SEND_OPTIONS {
+        Size: WDF_REQUEST_SEND_OPTIONS_SIZE,
+        Flags: _WDF_REQUEST_SEND_OPTIONS_FLAGS::WDF_REQUEST_SEND_OPTION_SEND_AND_FORGET as u32,
+        ..WDF_REQUEST_SEND_OPTIONS::default()
+    };
     // SAFETY: The default I/O target is the next-lower stack device.
     let target = unsafe { call_unsafe_wdf_function_binding!(WdfDeviceGetIoTarget, device) };
-    // SAFETY: Null send options select normal asynchronous forwarding.
-    let sent =
-        unsafe { call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, null_mut()) };
+    // SAFETY: Send-and-forget transfers completion ownership to the framework.
+    let sent = unsafe {
+        call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, &mut options)
+    };
     if sent == 0 {
         // SAFETY: Failed send leaves ownership with this driver.
         let status = unsafe { call_unsafe_wdf_function_binding!(WdfRequestGetStatus, request) };

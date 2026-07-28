@@ -30,10 +30,16 @@ if ($Devices.Count -eq 0) {
 }
 
 $Failures = @()
+$PendingReboot = @()
 foreach ($Device in $Devices) {
     Write-Host "Restarting $($Device.InstanceId) ($($Device.FriendlyName))..."
-    & pnputil.exe /restart-device $Device.InstanceId
-    if ($LASTEXITCODE -ne 0) {
+    $Output = & pnputil.exe /restart-device $Device.InstanceId 2>&1
+    $Output | ForEach-Object { Write-Host $_ }
+    $ExitCode = $LASTEXITCODE
+    $OutputText = ($Output | Out-String)
+    if ($OutputText -match 'System reboot is needed|pending system reboot') {
+        $PendingReboot += $Device.InstanceId
+    } elseif ($ExitCode -ne 0) {
         $Failures += $Device.InstanceId
     }
 }
@@ -42,4 +48,8 @@ if ($Failures.Count -ne 0) {
     throw "Failed to restart Ports device(s): $($Failures -join ', ')"
 }
 
-Write-Host "Restarted $($Devices.Count) Ports-class device(s)."
+if ($PendingReboot.Count -ne 0) {
+    Write-Warning "Windows needs a restart to finish refreshing Ports device(s): $($PendingReboot -join ', ')"
+} else {
+    Write-Host "Restarted $($Devices.Count) Ports-class device(s)."
+}
