@@ -1,0 +1,50 @@
+[config]
+default_to_workspace = false
+skip_core_tasks = true
+
+[tasks.format]
+description = "Formats all driver workspace crates."
+command = "cargo"
+args = ["fmt", "--all"]
+
+[tasks.driver-check]
+description = "Checks all three x64 KMDF drivers."
+command = "powershell.exe"
+args = [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\build.ps1",
+    "-Configuration",
+    "debug",
+    "-CheckOnly",
+]
+
+[tasks.driver-package]
+description = "Builds, stamps, verifies, and catalogs all three x64 drivers."
+command = "powershell.exe"
+args = [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\build.ps1",
+]
+
+[tasks.sign-test]
+description = "Signs all three catalogs using installer/com-monitor-test.pfx."
+dependencies = ["driver-package"]
+command = "powershell.exe"
+args = [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\sign-test.ps1",
+]
+
+[tasks.default]
+clear = true
+description = "Formats, checks, and packages all three x64 drivers."
+dependencies = ["format", "driver-check", "driver-package"]

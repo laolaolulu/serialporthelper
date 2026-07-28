@@ -1,0 +1,56 @@
+; com-virtual KMDF root-enumerated virtual serial bus.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+DriverVer = 07/28/2026,17.3.17.534
+CatalogFile = com_virtual_bus.cat
+PnpLockDown = 1
+
+[Manufacturer]
+%ManufacturerName% = Models,NTamd64.10.0...18362
+
+[Models.NTamd64.10.0...18362]
+%BusDeviceName% = Bus.Install,ROOT\COMVIRTUAL_BUS
+
+[DestinationDirs]
+Bus.CopyFiles = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+com_virtual.sys = 1
+
+[Bus.Install.NT]
+CopyFiles = Bus.CopyFiles
+
+[Bus.Install.NT.Services]
+AddService = com-virtual,0x00000002,Bus.Service
+
+[Bus.Install.NT.Wdf]
+KmdfService = com-virtual,Bus.Wdf
+
+[Bus.CopyFiles]
+com_virtual.sys
+
+[Bus.Service]
+DisplayName   = %BusServiceName%
+Description   = %BusServiceName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\com_virtual.sys
+
+[Bus.Wdf]
+KmdfLibraryVersion = 1.25
+
+[Strings]
+ProviderName     = "laolaolulu"
+ManufacturerName = "laolaolulu"
+DiskName         = "com-virtual installation media"
+BusDeviceName    = "com-virtual virtual serial bus"
+BusServiceName   = "com-virtual KMDF virtual serial bus"
+

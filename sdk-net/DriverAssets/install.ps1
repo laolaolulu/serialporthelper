@@ -375,8 +375,8 @@ function Invoke-FullUninstall {
 }
 
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
-$MonitorDirectory = Join-Path $PackageDirectory 'drivers\monitor'
-$VirtualDirectory = Join-Path $PackageDirectory 'drivers\virtual'
+$MonitorDirectory = $PackageDirectory
+$VirtualDirectory = $PackageDirectory
 $CertificatePath = Join-Path $PackageDirectory 'driver-test.cer'
 $MonitorInf = Join-Path $MonitorDirectory 'com_monitor.inf'
 $VirtualPortInf = Join-Path $VirtualDirectory 'com_virtual_port.inf'

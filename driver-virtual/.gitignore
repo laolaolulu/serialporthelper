@@ -1,9 +1,0 @@
-/target/
-*.obj
-*.pdb
-*.exp
-*.lib
-*.cat
-*.sys
-*.inf
-!*.inx

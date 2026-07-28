@@ -776,40 +776,40 @@ fn extract_assets() -> Result<PathBuf> {
             include_bytes!("../assets/driver-test.cer").as_slice(),
         ),
         (
-            "drivers/monitor/com_monitor.inf",
-            include_bytes!("../assets/drivers/monitor/com_monitor.inf").as_slice(),
+            "com_monitor.inf",
+            include_bytes!("../assets/com_monitor.inf").as_slice(),
         ),
         (
-            "drivers/monitor/com_monitor.sys",
-            include_bytes!("../assets/drivers/monitor/com_monitor.sys").as_slice(),
+            "com_monitor.sys",
+            include_bytes!("../assets/com_monitor.sys").as_slice(),
         ),
         (
-            "drivers/monitor/com_monitor.cat",
-            include_bytes!("../assets/drivers/monitor/com_monitor.cat").as_slice(),
+            "com_monitor.cat",
+            include_bytes!("../assets/com_monitor.cat").as_slice(),
         ),
         (
-            "drivers/virtual/com_virtual_bus.inf",
-            include_bytes!("../assets/drivers/virtual/com_virtual_bus.inf").as_slice(),
+            "com_virtual_bus.inf",
+            include_bytes!("../assets/com_virtual_bus.inf").as_slice(),
         ),
         (
-            "drivers/virtual/com_virtual.sys",
-            include_bytes!("../assets/drivers/virtual/com_virtual.sys").as_slice(),
+            "com_virtual.sys",
+            include_bytes!("../assets/com_virtual.sys").as_slice(),
         ),
         (
-            "drivers/virtual/com_virtual_bus.cat",
-            include_bytes!("../assets/drivers/virtual/com_virtual_bus.cat").as_slice(),
+            "com_virtual_bus.cat",
+            include_bytes!("../assets/com_virtual_bus.cat").as_slice(),
         ),
         (
-            "drivers/virtual/com_virtual_port.inf",
-            include_bytes!("../assets/drivers/virtual/com_virtual_port.inf").as_slice(),
+            "com_virtual_port.inf",
+            include_bytes!("../assets/com_virtual_port.inf").as_slice(),
         ),
         (
-            "drivers/virtual/com_virtual_port.sys",
-            include_bytes!("../assets/drivers/virtual/com_virtual_port.sys").as_slice(),
+            "com_virtual_port.sys",
+            include_bytes!("../assets/com_virtual_port.sys").as_slice(),
         ),
         (
-            "drivers/virtual/com_virtual_port.cat",
-            include_bytes!("../assets/drivers/virtual/com_virtual_port.cat").as_slice(),
+            "com_virtual_port.cat",
+            include_bytes!("../assets/com_virtual_port.cat").as_slice(),
         ),
     ] {
         let target = directory.join(name);
