@@ -8,7 +8,7 @@ Signature   = "$WINDOWS NT$"
 Class       = Ports
 ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
-DriverVer = 07/28/2026,11.5.14.55
+DriverVer = 07/28/2026,16.23.4.540
 CatalogFile = com_monitor.cat
 PnpLockDown = 1
 
@@ -60,3 +60,4 @@ HKR,,"UpperFilters",0x00010008,"com-monitor"
 ProviderName       = "laolaolulu"
 DiskName           = "com-monitor installation media"
 ServiceDescription = "com-monitor KMDF global serial-port upper filter"
+
