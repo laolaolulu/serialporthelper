@@ -64,6 +64,8 @@ $HadMonitorState = $HadMonitorState -or [bool](Get-PortsUpperFilters |
 $Devices = Get-PnpDevice -ErrorAction SilentlyContinue |
     Where-Object {
         $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
+        $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
+        $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*' -or
         $_.InstanceId -like 'COMVIRTUAL\PORT*'
     } |
     Sort-Object {
@@ -112,7 +114,13 @@ foreach ($Service in @(
     if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Service") {
         & sc.exe stop $Service | Out-Null
         & sc.exe delete $Service | Out-Null
-        if ($LASTEXITCODE -ne 0 -or
+        $DeleteExit = $LASTEXITCODE
+        if ($DeleteExit -eq 1060) {
+            Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" `
+                -Recurse -Force -ErrorAction SilentlyContinue
+            $DeleteExit = 0
+        }
+        if ($DeleteExit -ne 0 -or
             (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Service")) {
             Write-Warning "$Service is still present or pending deletion."
             $RestartRequired = $true

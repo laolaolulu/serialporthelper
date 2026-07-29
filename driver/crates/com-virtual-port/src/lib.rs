@@ -18,7 +18,7 @@ use wdk::{nt_success, println};
 use wdk_sys::{
     _WDF_DEVICE_IO_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE,
     _WDF_REQUEST_SEND_OPTIONS_FLAGS, _WDF_TRI_STATE,
-    DEVPROPKEY, DRIVER_OBJECT, KEY_SET_VALUE, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
+    DEVPROP_TYPE_STRING, DEVPROPKEY, DRIVER_OBJECT, KEY_SET_VALUE, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
     PLUGPLAY_REGKEY_DEVICE, REG_DWORD, RTL_REGISTRY_SERVICES, STATUS_INVALID_PARAMETER,
     STATUS_SUCCESS, UNICODE_STRING, WDF_DRIVER_CONFIG,
     WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFDEVICE,
@@ -66,6 +66,15 @@ const DEVPKEY_DEVICE_INSTANCE_ID: DEVPROPKEY = DEVPROPKEY {
         Data4: [0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57],
     },
     pid: 256,
+};
+const DEVPKEY_DEVICE_FRIENDLY_NAME: DEVPROPKEY = DEVPROPKEY {
+    fmtid: wdk_sys::GUID {
+        Data1: 0xa45c254e,
+        Data2: 0xdf1c,
+        Data3: 0x4efd,
+        Data4: [0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0],
+    },
+    pid: 14,
 };
 
 #[unsafe(export_name = "DriverEntry")]
@@ -226,9 +235,39 @@ extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
     record_port_diagnostic("ComVirtualStage", 9);
     if nt_success(status) {
         let port = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).port };
+        let friendly_name_status = unsafe { write_friendly_name(device, port) };
+        record_port_diagnostic("ComVirtualFriendlyNameStatus", friendly_name_status as u32);
         println!("[com-virtual] COM{port} ready");
     }
     status
+}
+
+unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
+    let pdo = unsafe { call_unsafe_wdf_function_binding!(WdfDeviceWdmGetPhysicalDevice, device) };
+    if pdo.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    let mut friendly_name = [0u16; 64];
+    copy_wide(&mut friendly_name, "com-virtual (");
+    let port_name = com_virtual_abi::format_port_number(port);
+    append_wide(&mut friendly_name, &port_name);
+    append_wide(&mut friendly_name, &[b')' as u16, 0]);
+    let length = friendly_name
+        .iter()
+        .position(|character| *character == 0)
+        .unwrap_or(friendly_name.len() - 1);
+    unsafe {
+        wdk_sys::ntddk::IoSetDevicePropertyData(
+            pdo,
+            &DEVPKEY_DEVICE_FRIENDLY_NAME,
+            0,
+            0,
+            DEVPROP_TYPE_STRING,
+            ((length + 1) * core::mem::size_of::<u16>()) as u32,
+            friendly_name.as_mut_ptr().cast(),
+        )
+    }
 }
 
 fn notify_bus_ready(device: WDFDEVICE) -> NTSTATUS {

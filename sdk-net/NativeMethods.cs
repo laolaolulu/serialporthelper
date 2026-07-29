@@ -99,6 +99,25 @@ internal sealed class SafeServiceHandle : SafeHandleZeroOrMinusOneIsInvalid
 
 internal static partial class NativeMethods
 {
+    [DllImport("cfgmgr32.dll", EntryPoint = "CMP_WaitNoPendingInstallEvents")]
+    internal static extern uint CM_WaitNoPendingInstallEvents(uint timeoutMilliseconds);
+
+    [DllImport("msports.dll")]
+    internal static extern int ComDBOpen(out nint database);
+
+    [DllImport("msports.dll")]
+    internal static extern int ComDBClose(nint database);
+
+    [DllImport("msports.dll")]
+    internal static extern int ComDBClaimPort(
+        nint database,
+        uint port,
+        [MarshalAs(UnmanagedType.Bool)] bool forceClaim,
+        [MarshalAs(UnmanagedType.Bool)] out bool forced);
+
+    [DllImport("msports.dll")]
+    internal static extern int ComDBReleasePort(nint database, uint port);
+
     [DllImport("advapi32.dll", EntryPoint = "OpenSCManagerW", SetLastError = true,
         CharSet = CharSet.Unicode)]
     internal static extern SafeServiceHandle OpenSCManager(

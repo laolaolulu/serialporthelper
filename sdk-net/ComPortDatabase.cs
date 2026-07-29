@@ -1,0 +1,105 @@
+using Microsoft.Win32;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace SerialPort.Helper;
+
+internal static class ComPortDatabase
+{
+    private const int ErrorSuccess = 0;
+    private const int ErrorSharingViolation = 32;
+    private const string ClaimsKey =
+        @"SOFTWARE\SerialPort.Helper\ComDbClaims";
+
+    internal static ClaimResult Claim(ushort port)
+    {
+        if (IsOwned(port))
+            return ClaimResult.PreviouslyOwned;
+
+        var status = NativeMethods.ComDBOpen(out var database);
+        if (status != ErrorSuccess)
+            Throw("ComDBOpen", status);
+        try
+        {
+            status = NativeMethods.ComDBClaimPort(
+                database, port, false, out _);
+            if (status == ErrorSharingViolation)
+                return ClaimResult.AlreadyClaimed;
+            if (status != ErrorSuccess)
+                Throw($"ComDBClaimPort(COM{port})", status);
+            return ClaimResult.NewlyClaimed;
+        }
+        finally
+        {
+            NativeMethods.ComDBClose(database);
+        }
+    }
+
+    internal static void MarkOwned(ushort port)
+    {
+        using var key = Registry.LocalMachine.CreateSubKey(
+            ClaimsKey, writable: true);
+        if (key is null)
+            throw new SerialPortHelperException(
+                SerialPortHelperErrorKind.NativeError,
+                "Could not persist the COM port database claim.");
+        key.SetValue($"COM{port}", 1, RegistryValueKind.DWord);
+    }
+
+    internal static void RollBackNewClaim(ushort port)
+    {
+        Release(port);
+        RemoveOwnedMarker(port);
+    }
+
+    internal static void ReleaseIfOwned(ushort port)
+    {
+        if (!IsOwned(port))
+            return;
+        Release(port);
+        RemoveOwnedMarker(port);
+    }
+
+    private static bool IsOwned(ushort port)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(ClaimsKey);
+        return key?.GetValue($"COM{port}") is int value && value != 0;
+    }
+
+    private static void Release(ushort port)
+    {
+        var status = NativeMethods.ComDBOpen(out var database);
+        if (status != ErrorSuccess)
+            Throw("ComDBOpen", status);
+        try
+        {
+            status = NativeMethods.ComDBReleasePort(database, port);
+            if (status != ErrorSuccess)
+                Throw($"ComDBReleasePort(COM{port})", status);
+        }
+        finally
+        {
+            NativeMethods.ComDBClose(database);
+        }
+    }
+
+    private static void RemoveOwnedMarker(ushort port)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(
+            ClaimsKey, writable: true);
+        key?.DeleteValue($"COM{port}", throwOnMissingValue: false);
+    }
+
+    private static void Throw(string operation, int error) =>
+        throw new SerialPortHelperException(
+            SerialPortHelperErrorKind.NativeError,
+            $"{operation}: {new Win32Exception(error).Message}",
+            error);
+}
+
+internal enum ClaimResult
+{
+    AlreadyClaimed,
+    PreviouslyOwned,
+    NewlyClaimed,
+}

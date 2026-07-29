@@ -80,8 +80,8 @@ function Get-PortsUpperFilters {
 }
 
 function Test-MonitorComplete {
-    $ServiceExists =
-        Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService"
+    $ServiceExists = [bool](Get-CimInstance Win32_SystemDriver `
+        -Filter "Name='$ToolService'" -ErrorAction SilentlyContinue)
     $FilterExists = Get-PortsUpperFilters |
         Where-Object {
             [string]::Equals(
@@ -91,10 +91,15 @@ function Test-MonitorComplete {
 }
 
 function Test-VirtualComplete {
-    $BusService =
-        Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService"
+    $BusService = [bool](Get-CimInstance Win32_SystemDriver `
+        -Filter "Name='$ToolService'" -ErrorAction SilentlyContinue)
     $RootDevice = Get-PnpDevice -ErrorAction SilentlyContinue |
-        Where-Object { $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' } |
+        Where-Object {
+            ($_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
+             $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
+             $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*') -and
+            $_.Status -eq 'OK'
+        } |
         Select-Object -First 1
     $PortPackage = Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
         Where-Object {
@@ -136,6 +141,8 @@ function Test-AnySuiteState {
     return [bool](Get-PnpDevice -ErrorAction SilentlyContinue |
         Where-Object {
             $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
+            $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
+            $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*' -or
             $_.InstanceId -like 'COMVIRTUAL\PORT*'
         } | Select-Object -First 1)
 }
@@ -248,8 +255,6 @@ function Set-KmdfServiceBinding {
 }
 
 function Add-VirtualRootDevice {
-    param([Parameter(Mandatory = $true)][string]$InfPath)
-
     if (-not ('SerialPortHelperInstaller.VirtualSetup' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -278,10 +283,12 @@ namespace SerialPortHelperInstaller
             IntPtr set, string name, ref Guid classGuid, string description,
             IntPtr parent, UInt32 flags, ref SP_DEVINFO_DATA data);
 
-        [DllImport("setupapi.dll", SetLastError = true)]
+        [DllImport("setupapi.dll",
+            EntryPoint = "SetupDiSetDeviceRegistryPropertyW",
+            ExactSpelling = true, SetLastError = true)]
         private static extern bool SetupDiSetDeviceRegistryProperty(
             IntPtr set, ref SP_DEVINFO_DATA data, UInt32 property,
-            byte[] buffer, UInt32 size);
+            IntPtr buffer, UInt32 size);
 
         [DllImport("setupapi.dll", SetLastError = true)]
         private static extern bool SetupDiCallClassInstaller(
@@ -290,21 +297,14 @@ namespace SerialPortHelperInstaller
         [DllImport("setupapi.dll")]
         private static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
 
-        [DllImport("newdev.dll", CharSet = CharSet.Unicode,
-            SetLastError = true)]
-        private static extern bool UpdateDriverForPlugAndPlayDevices(
-            IntPtr parent, string hardwareId, string infPath,
-            UInt32 flags, out bool rebootRequired);
-
-        public static bool Create(string infPath)
+        public static bool Create()
         {
             Guid systemClass =
                 new Guid("4D36E97D-E325-11CE-BFC1-08002BE10318");
             IntPtr set =
                 SetupDiCreateDeviceInfoList(ref systemClass, IntPtr.Zero);
             if (set == new IntPtr(-1))
-                Marshal.ThrowExceptionForHR(
-                    Marshal.GetHRForLastWin32Error());
+                ThrowLast("SetupDiCreateDeviceInfoList");
             try
             {
                 SP_DEVINFO_DATA data = new SP_DEVINFO_DATA();
@@ -315,39 +315,51 @@ namespace SerialPortHelperInstaller
                         ref systemClass,
                         "com-tool virtual serial bus", IntPtr.Zero,
                         1, ref data))
-                    Marshal.ThrowExceptionForHR(
-                        Marshal.GetHRForLastWin32Error());
+                    ThrowLast("SetupDiCreateDeviceInfo");
                 byte[] hardwareId =
                     System.Text.Encoding.Unicode.GetBytes(
                         "ROOT\\COMVIRTUAL_BUS\0\0");
-                if (!SetupDiSetDeviceRegistryProperty(
-                        set, ref data, 1, hardwareId,
-                        (UInt32)hardwareId.Length))
-                    Marshal.ThrowExceptionForHR(
-                        Marshal.GetHRForLastWin32Error());
+                GCHandle hardwareIdHandle =
+                    GCHandle.Alloc(hardwareId, GCHandleType.Pinned);
+                try
+                {
+                    if (!SetupDiSetDeviceRegistryProperty(
+                            set, ref data, 1,
+                            hardwareIdHandle.AddrOfPinnedObject(),
+                            (UInt32)hardwareId.Length))
+                        ThrowLast("SetupDiSetDeviceRegistryProperty");
+                }
+                finally
+                {
+                    hardwareIdHandle.Free();
+                }
                 if (!SetupDiCallClassInstaller(0x19, set, ref data))
-                    Marshal.ThrowExceptionForHR(
-                        Marshal.GetHRForLastWin32Error());
+                    ThrowLast("SetupDiCallClassInstaller(DIF_REGISTERDEVICE)");
             }
             finally
             {
                 SetupDiDestroyDeviceInfoList(set);
             }
 
-            bool rebootRequired;
-            if (!UpdateDriverForPlugAndPlayDevices(
-                    IntPtr.Zero, "ROOT\\COMVIRTUAL_BUS", infPath, 1,
-                    out rebootRequired))
-                Marshal.ThrowExceptionForHR(
-                    Marshal.GetHRForLastWin32Error());
-            return rebootRequired;
+            // com_tool.inf is staged before this method runs. Registering the
+            // root devnode is therefore sufficient for PnP to select and bind
+            // the matching package; a second UpdateDriver call races devnode
+            // publication on some Windows builds.
+            return false;
+        }
+
+        private static void ThrowLast(string operation)
+        {
+            Int32 error = Marshal.GetLastWin32Error();
+            throw new System.ComponentModel.Win32Exception(
+                error, operation + " failed");
         }
     }
 }
 '@
     }
 
-    return [SerialPortHelperInstaller.VirtualSetup]::Create($InfPath)
+    return [SerialPortHelperInstaller.VirtualSetup]::Create()
 }
 
 function Invoke-FullUninstall {
@@ -469,9 +481,19 @@ try {
         throw "Could not stage com_virtual.inf (exit $LASTEXITCODE)."
     }
 
+    Write-Host 'Staging the com-tool bus package...'
+    & pnputil.exe /add-driver $ToolInf
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not stage com_tool.inf (exit $LASTEXITCODE)."
+    }
+
     Write-Host 'Installing com-tool and creating ROOT\COMVIRTUAL_BUS...'
-    if (Add-VirtualRootDevice -InfPath (Resolve-Path $ToolInf).Path) {
+    if (Add-VirtualRootDevice) {
         $RebootRequired = $true
+    }
+    & pnputil.exe /add-driver $ToolInf /install
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not bind com_tool.inf to the root device (exit $LASTEXITCODE)."
     }
     Set-KmdfServiceBinding
     Register-ToolFilter -InfPath $ToolInf
@@ -484,6 +506,9 @@ try {
 }
 catch {
     $OriginalError = $_
+    Write-Warning (
+        'Installation failed before rollback: ' +
+        $OriginalError.Exception.Message)
     Write-Warning 'Installation failed. Removing the entire driver suite...'
     $RollbackExit = Invoke-FullUninstall
     $RollbackText = if ($RollbackExit -eq 0) {

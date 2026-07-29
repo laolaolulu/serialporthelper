@@ -50,19 +50,62 @@ public sealed class VirtualPortsClient : IDisposable
         var requested = requestedPort.HasValue
             ? PortValidation.Number(requestedPort.Value)
             : (ushort)0;
-        Span<byte> input = stackalloc byte[4];
-        Span<byte> output = stackalloc byte[16];
-        BinaryPrimitives.WriteUInt16LittleEndian(input, requested);
-        NativeIo.Ioctl(
-            _controlHandle, VirtualNative.IoctlAddPort, input, output);
-        var assigned = BinaryPrimitives.ReadUInt16LittleEndian(output);
-        return new VirtualPortInfo(
-            assigned,
-            ParseState(output[2]),
-            false,
-            0,
-            0,
-            BinaryPrimitives.ReadUInt64LittleEndian(output[8..]));
+        var claim = requested == 0
+            ? ClaimResult.AlreadyClaimed
+            : ComPortDatabase.Claim(requested);
+        var assigned = requested;
+        var portCreated = false;
+        try
+        {
+            Span<byte> input = stackalloc byte[4];
+            Span<byte> output = stackalloc byte[16];
+            BinaryPrimitives.WriteUInt16LittleEndian(input, requested);
+            NativeIo.Ioctl(
+                _controlHandle, VirtualNative.IoctlAddPort, input, output);
+            assigned = BinaryPrimitives.ReadUInt16LittleEndian(output);
+            portCreated = true;
+            if (requested != 0 && assigned != requested)
+                throw Protocol(
+                    $"Driver returned COM{assigned} after COM{requested} was requested.");
+
+            if (requested == 0)
+                claim = ComPortDatabase.Claim(assigned);
+            if (claim == ClaimResult.NewlyClaimed)
+                ComPortDatabase.MarkOwned(assigned);
+            VirtualPortIdentity.FinalizeInstallation(assigned);
+
+            return new VirtualPortInfo(
+                assigned,
+                ParseState(output[2]),
+                false,
+                0,
+                0,
+                BinaryPrimitives.ReadUInt64LittleEndian(output[8..]));
+        }
+        catch
+        {
+            if (portCreated)
+            {
+                var removeInput = new byte[4];
+                BinaryPrimitives.WriteUInt16LittleEndian(
+                    removeInput, assigned);
+                try
+                {
+                    NativeIo.Ioctl(
+                        _controlHandle,
+                        VirtualNative.IoctlRemovePort,
+                        removeInput,
+                        []);
+                }
+                catch
+                {
+                    // Preserve the original creation/claim failure.
+                }
+            }
+            if (claim == ClaimResult.NewlyClaimed)
+                ComPortDatabase.RollBackNewClaim(assigned);
+            throw;
+        }
     }
 
     public void RemovePort(ushort port)
@@ -73,6 +116,7 @@ public sealed class VirtualPortsClient : IDisposable
             input, PortValidation.Number(port));
         NativeIo.Ioctl(
             _controlHandle, VirtualNative.IoctlRemovePort, input, []);
+        ComPortDatabase.ReleaseIfOwned(port);
     }
 
     public IReadOnlyList<VirtualPortInfo> QueryPorts()
