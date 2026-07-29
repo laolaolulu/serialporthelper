@@ -16,11 +16,14 @@ use core::ptr::null_mut;
 use com_virtual_abi::{IOCTL_INTERNAL_PORT_READY, PORT_NAME_CHARS, parse_port_number};
 use wdk::{nt_success, println};
 use wdk_sys::{
-    _WDF_DEVICE_IO_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE,
-    DRIVER_OBJECT, KEY_READ, KEY_SET_VALUE, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
-    PLUGPLAY_REGKEY_DEVICE, STATUS_INVALID_PARAMETER, UNICODE_STRING, WDF_DRIVER_CONFIG,
+    _WDF_DEVICE_IO_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE,
+    _WDF_REQUEST_SEND_OPTIONS_FLAGS, _WDF_TRI_STATE,
+    DEVPROPKEY, DRIVER_OBJECT, KEY_SET_VALUE, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
+    PLUGPLAY_REGKEY_DEVICE, REG_DWORD, RTL_REGISTRY_SERVICES, STATUS_INVALID_PARAMETER,
+    STATUS_SUCCESS, UNICODE_STRING, WDF_DRIVER_CONFIG,
     WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFDEVICE,
-    WDFDEVICE_INIT, WDFDRIVER, WDFFILEOBJECT, WDFKEY, WDFOBJECT, WDFQUEUE, WDFREQUEST,
+    WDFDEVICE_INIT, WDFDRIVER, WDFFILEOBJECT, WDFKEY, WDFOBJECT,
+    WDF_PNPPOWER_EVENT_CALLBACKS, WDFQUEUE, WDFREQUEST, WDF_REQUEST_SEND_OPTIONS,
     call_unsafe_wdf_function_binding,
 };
 
@@ -36,6 +39,11 @@ macro_rules! wdf_size_const {
 wdf_size_const!(WDF_DRIVER_CONFIG_SIZE, WDF_DRIVER_CONFIG);
 wdf_size_const!(WDF_IO_QUEUE_CONFIG_SIZE, WDF_IO_QUEUE_CONFIG);
 wdf_size_const!(WDF_FILEOBJECT_CONFIG_SIZE, WDF_FILEOBJECT_CONFIG);
+wdf_size_const!(
+    WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,
+    WDF_PNPPOWER_EVENT_CALLBACKS
+);
+wdf_size_const!(WDF_REQUEST_SEND_OPTIONS_SIZE, WDF_REQUEST_SEND_OPTIONS);
 
 pub struct PortFdoContext {
     port: u16,
@@ -50,6 +58,15 @@ const GUID_DEVINTERFACE_COMPORT: wdk_sys::GUID = wdk_sys::GUID {
     Data4: [0x9c, 0xe4, 0x08, 0x00, 0x3e, 0x30, 0x1f, 0x73],
 };
 const FILE_DEVICE_SERIAL_PORT: u32 = 0x001b;
+const DEVPKEY_DEVICE_INSTANCE_ID: DEVPROPKEY = DEVPROPKEY {
+    fmtid: wdk_sys::GUID {
+        Data1: 0x78c34fc8,
+        Data2: 0x104a,
+        Data3: 0x4aca,
+        Data4: [0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57],
+    },
+    pid: 256,
+};
 
 #[unsafe(export_name = "DriverEntry")]
 pub unsafe extern "system" fn driver_entry(
@@ -75,9 +92,20 @@ pub unsafe extern "system" fn driver_entry(
 }
 
 extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE_INIT) -> NTSTATUS {
+    record_port_diagnostic("ComVirtualStage", 1);
     if device_init.is_null() {
+        record_port_diagnostic("ComVirtualStatus", STATUS_INVALID_PARAMETER as u32);
         return STATUS_INVALID_PARAMETER;
     }
+    let Some(port) = (unsafe { read_port_number_from_init(device_init) }) else {
+        record_port_diagnostic(
+            "ComVirtualStatus",
+            wdk_sys::STATUS_OBJECT_NAME_NOT_FOUND as u32,
+        );
+        return wdk_sys::STATUS_OBJECT_NAME_NOT_FOUND;
+    };
+    record_port_diagnostic("ComVirtualPort", port as u32);
+    record_port_diagnostic("ComVirtualStage", 2);
     unsafe {
         call_unsafe_wdf_function_binding!(WdfDeviceInitSetExclusive, device_init, 1);
         call_unsafe_wdf_function_binding!(
@@ -89,6 +117,19 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
             WdfDeviceInitSetIoType,
             device_init,
             _WDF_DEVICE_IO_TYPE::WdfDeviceIoBuffered,
+        );
+    }
+    let mut pnp_callbacks = WDF_PNPPOWER_EVENT_CALLBACKS {
+        Size: WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,
+        EvtDeviceSelfManagedIoInit: Some(evt_self_managed_io_start),
+        EvtDeviceSelfManagedIoRestart: Some(evt_self_managed_io_start),
+        ..WDF_PNPPOWER_EVENT_CALLBACKS::default()
+    };
+    unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceInitSetPnpPowerEventCallbacks,
+            device_init,
+            &mut pnp_callbacks,
         );
     }
 
@@ -121,16 +162,20 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         )
     };
     if !nt_success(status) {
+        record_port_diagnostic("ComVirtualStatus", status as u32);
         return status;
     }
+    record_port_diagnostic("ComVirtualStage", 3);
 
-    let Some(port) = (unsafe { read_port_number(device) }) else {
-        return wdk_sys::STATUS_OBJECT_NAME_NOT_FOUND;
-    };
     unsafe {
         let context = get_port_fdo_context(device as WDFOBJECT);
         (*context).port = port;
         (*context).map_created = 0;
+    }
+    let status = unsafe { write_port_name(device, port) };
+    if !nt_success(status) {
+        record_port_diagnostic("ComVirtualStatus", status as u32);
+        return status;
     }
 
     let status = unsafe {
@@ -142,8 +187,11 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         )
     };
     if !nt_success(status) {
-        return status;
+        // The Ports class and COM symbolic link remain functional even when
+        // the optional device-interface registration is unavailable.
+        record_port_diagnostic("ComVirtualInterfaceStatus", status as u32);
     }
+    record_port_diagnostic("ComVirtualStage", 4);
 
     let port_name = com_virtual_abi::format_port_number(port);
     let mut link_buffer = [0u16; 32];
@@ -154,8 +202,10 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         call_unsafe_wdf_function_binding!(WdfDeviceCreateSymbolicLink, device, &mut link)
     };
     if !nt_success(status) {
+        record_port_diagnostic("ComVirtualStatus", status as u32);
         return status;
     }
+    record_port_diagnostic("ComVirtualStage", 5);
 
     if nt_success(unsafe { write_serialcomm_map(device, port, &port_name) }) {
         unsafe { (*get_port_fdo_context(device as WDFOBJECT)).map_created = 1 };
@@ -163,10 +213,19 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
 
     let status = create_forward_queue(device);
     if !nt_success(status) {
+        record_port_diagnostic("ComVirtualStatus", status as u32);
         return status;
     }
+    record_port_diagnostic("ComVirtualStage", 8);
+    STATUS_SUCCESS
+}
+
+extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
     let status = notify_bus_ready(device);
+    record_port_diagnostic("ComVirtualStatus", status as u32);
+    record_port_diagnostic("ComVirtualStage", 9);
     if nt_success(status) {
+        let port = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).port };
         println!("[com-virtual] COM{port} ready");
     }
     status
@@ -214,8 +273,8 @@ fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
     }
 }
 
-extern "C" fn evt_file_create(device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
-    forward_device(device, request);
+extern "C" fn evt_file_create(_device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
+    complete(request, STATUS_SUCCESS, 0);
 }
 
 extern "C" fn evt_file_close(_file: WDFFILEOBJECT) {}
@@ -233,8 +292,9 @@ extern "C" fn evt_forward_ioctl(
     request: WDFREQUEST,
     _output: usize,
     _input: usize,
-    _code: u32,
+    code: u32,
 ) {
+    record_port_diagnostic("ComVirtualIoctlCode", code);
     forward(queue, request);
 }
 
@@ -253,9 +313,18 @@ fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
     unsafe {
         call_unsafe_wdf_function_binding!(WdfRequestFormatRequestUsingCurrentType, request);
         let target = call_unsafe_wdf_function_binding!(WdfDeviceGetIoTarget, device);
-        let sent = call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, null_mut());
+        record_port_diagnostic("ComVirtualTargetNull", target.is_null() as u32);
+        let mut options = WDF_REQUEST_SEND_OPTIONS {
+            Size: WDF_REQUEST_SEND_OPTIONS_SIZE,
+            Flags: _WDF_REQUEST_SEND_OPTIONS_FLAGS::WDF_REQUEST_SEND_OPTION_SEND_AND_FORGET as u32,
+            ..WDF_REQUEST_SEND_OPTIONS::default()
+        };
+        let sent =
+            call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, &mut options);
+        record_port_diagnostic("ComVirtualRequestSent", sent as u32);
         if sent == 0 {
             let status = call_unsafe_wdf_function_binding!(WdfRequestGetStatus, request);
+            record_port_diagnostic("ComVirtualSendStatus", status as u32);
             complete(request, status, 0);
         }
     }
@@ -270,42 +339,110 @@ extern "C" fn evt_device_cleanup(object: WDFOBJECT) {
     }
 }
 
-unsafe fn read_port_number(device: WDFDEVICE) -> Option<u16> {
+unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option<u16> {
+    let physical_device = unsafe {
+        call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init)
+    };
+    record_port_diagnostic("ComVirtualPhysicalNull", physical_device.is_null() as u32);
+    if physical_device.is_null() {
+        return None;
+    }
+    let mut instance_id = [0u16; 256];
+    let mut length = 0u32;
+    let mut property_type = 0u32;
+    let status = unsafe {
+        wdk_sys::ntddk::IoGetDevicePropertyData(
+            physical_device,
+            &DEVPKEY_DEVICE_INSTANCE_ID,
+            0,
+            0,
+            core::mem::size_of_val(&instance_id) as u32,
+            instance_id.as_mut_ptr().cast(),
+            &mut length,
+            &mut property_type,
+        )
+    };
+    record_port_diagnostic("ComVirtualPropertyStatus", status as u32);
+    record_port_diagnostic("ComVirtualPropertyLength", length);
+    record_port_diagnostic("ComVirtualPropertyType", property_type);
+    if !nt_success(status) {
+        return None;
+    }
+    let used = core::cmp::min(length as usize / 2, instance_id.len());
+    record_port_diagnostic("ComVirtualPropertyChars", used as u32);
+    for index in 0..4 {
+        let offset = used.saturating_sub(4) + index;
+        record_port_diagnostic(
+            match index {
+                0 => "ComVirtualTail0",
+                1 => "ComVirtualTail1",
+                2 => "ComVirtualTail2",
+                _ => "ComVirtualTail3",
+            },
+            instance_id.get(offset).copied().unwrap_or(0) as u32,
+        );
+    }
+    // PnP prefixes a bus-generated path to the PDO instance ID, for example
+    // `COMVIRTUAL\PORT\1&2BDD81E9&0&COM9`. Locate the final COM token rather
+    // than splitting on the final backslash.
+    let start = instance_id[..used]
+        .windows(3)
+        .rposition(|characters| {
+            characters[0] == b'C' as u16
+                && characters[1] == b'O' as u16
+                && characters[2] == b'M' as u16
+        })?;
+    let mut port_name = [0u16; PORT_NAME_CHARS];
+    for (target, source) in port_name.iter_mut().zip(&instance_id[start..used]) {
+        *target = *source;
+    }
+    parse_port_number(&port_name)
+}
+
+fn record_port_diagnostic(name: &str, value: u32) {
+    let service = wide_null("com-virtual");
+    let value_name = wide_null(name);
+    unsafe {
+        let _ = wdk_sys::ntddk::RtlWriteRegistryValue(
+            RTL_REGISTRY_SERVICES,
+            service.as_ptr(),
+            value_name.as_ptr(),
+            REG_DWORD,
+            (&raw const value).cast_mut().cast(),
+            core::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     let mut key: WDFKEY = null_mut();
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceOpenRegistryKey,
             device,
             PLUGPLAY_REGKEY_DEVICE,
-            KEY_READ,
+            KEY_SET_VALUE,
             WDF_NO_OBJECT_ATTRIBUTES,
             &mut key,
         )
     };
     if !nt_success(status) {
-        return None;
+        return status;
     }
     let value_buffer = wide_null("PortName");
     let mut value_name = unicode_string(&value_buffer);
-    let mut port_name = [0u16; PORT_NAME_CHARS];
-    let mut output = UNICODE_STRING {
-        Length: 0,
-        MaximumLength: (port_name.len() * 2) as u16,
-        Buffer: port_name.as_mut_ptr(),
-    };
+    let port_name = com_virtual_abi::format_port_number(port);
+    let mut value = unicode_string(&port_name);
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
-            WdfRegistryQueryUnicodeString,
+            WdfRegistryAssignUnicodeString,
             key,
             &mut value_name,
-            null_mut(),
-            &mut output,
+            &mut value,
         )
     };
     unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
-    nt_success(status)
-        .then(|| parse_port_number(&port_name))
-        .flatten()
+    status
 }
 
 unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) -> NTSTATUS {

@@ -13,8 +13,9 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
     private const string ToolService = "com-tool";
     private const string PortsClassKey =
         @"SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}";
-    private const string VirtualRootKey =
-        @"SYSTEM\CurrentControlSet\Enum\ROOT\COMVIRTUAL_BUS";
+    private const string RootEnumKey =
+        @"SYSTEM\CurrentControlSet\Enum\ROOT";
+    private const string VirtualBusHardwareId = @"ROOT\COMVIRTUAL_BUS";
     private int _disposed;
 
     public MonitorClient Monitor { get; }
@@ -122,8 +123,25 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
 
     private static bool VirtualRootExists()
     {
-        using var key = Registry.LocalMachine.OpenSubKey(VirtualRootKey);
-        return key is not null;
+        using var root = Registry.LocalMachine.OpenSubKey(RootEnumKey);
+        if (root is null)
+            return false;
+        foreach (var deviceName in root.GetSubKeyNames())
+        {
+            using var device = root.OpenSubKey(deviceName);
+            if (device is null)
+                continue;
+            foreach (var instanceName in device.GetSubKeyNames())
+            {
+                using var instance = device.OpenSubKey(instanceName);
+                var hardwareIds = instance?.GetValue("HardwareID") as string[];
+                if (hardwareIds?.Contains(
+                        VirtualBusHardwareId,
+                        StringComparer.OrdinalIgnoreCase) == true)
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static bool ServiceExists(string name)
@@ -161,14 +179,25 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
             null, null, NativeConstants.ScManagerConnect);
         if (manager.IsInvalid)
             ThrowServiceError("OpenSCManager");
+        using var queryService = NativeMethods.OpenService(
+            manager,
+            name,
+            NativeConstants.ServiceQueryStatus);
+        if (queryService.IsInvalid)
+            ThrowServiceError($"OpenService({name})");
+
+        var status = QueryService(queryService);
+        if (status.CurrentState == NativeConstants.ServiceRunning)
+            return;
+        queryService.Dispose();
+
         using var service = NativeMethods.OpenService(
             manager,
             name,
             NativeConstants.ServiceQueryStatus | NativeConstants.ServiceStart);
         if (service.IsInvalid)
             ThrowServiceError($"OpenService({name})");
-
-        var status = QueryService(service);
+        status = QueryService(service);
         if (status.CurrentState == NativeConstants.ServiceRunning)
             return;
         if (status.CurrentState == NativeConstants.ServiceStopped &&

@@ -5,12 +5,12 @@ use core::ptr::{copy_nonoverlapping, null_mut};
 use com_virtual_abi::PORT_RX_CAPACITY;
 use wdk::{nt_success, println};
 use wdk_sys::{
-    _POOL_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, KEY_SET_VALUE,
-    NTSTATUS, PLUGPLAY_REGKEY_DEVICE, PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_BUSY,
+    _POOL_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, NTSTATUS,
+    PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_BUSY,
     STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES,
     STATUS_SUCCESS, UNICODE_STRING, WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER,
     WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE,
-    WDFDEVICE_INIT, WDFFILEOBJECT, WDFKEY, WDFMEMORY, WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK,
+    WDFDEVICE_INIT, WDFFILEOBJECT, WDFMEMORY, WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK,
     call_unsafe_wdf_function_binding,
 };
 
@@ -50,7 +50,9 @@ pub unsafe extern "C" fn evt_child_create(
     description: *mut WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER,
     child_init: *mut WDFDEVICE_INIT,
 ) -> NTSTATUS {
+    crate::record_bus_diagnostic("ComToolChildStage", 1);
     if description.is_null() || child_init.is_null() {
+        crate::record_bus_diagnostic("ComToolChildStatus", STATUS_INVALID_PARAMETER as u32);
         return STATUS_INVALID_PARAMETER;
     }
     let description = unsafe { &*description.cast::<ChildIdentification>() };
@@ -60,31 +62,36 @@ pub unsafe extern "C" fn evt_child_create(
         call_unsafe_wdf_function_binding!(WdfPdoInitAssignDeviceID, child_init, &mut device_id)
     };
     if !nt_success(status) {
+        record_child_failure(2, status);
         return status;
     }
     let status = unsafe {
         call_unsafe_wdf_function_binding!(WdfPdoInitAddHardwareID, child_init, &mut device_id)
     };
     if !nt_success(status) {
+        record_child_failure(3, status);
         return status;
     }
 
     let mut instance_buffer = [0u16; 64];
-    format_instance_id(&mut instance_buffer, description.instance_id);
+    let formatted_port = com_virtual_abi::format_port_number(description.port);
+    for (target, source) in instance_buffer.iter_mut().zip(formatted_port) {
+        *target = source;
+    }
     let mut instance_id = unicode_string(&instance_buffer);
     let status = unsafe {
         call_unsafe_wdf_function_binding!(WdfPdoInitAssignInstanceID, child_init, &mut instance_id,)
     };
     if !nt_success(status) {
+        record_child_failure(4, status);
         return status;
     }
 
     let mut text_buffer = [0u16; 64];
-    copy_wide(&mut text_buffer, "com-tool virtual serial port ");
-    append_wide(
-        &mut text_buffer,
-        &com_virtual_abi::format_port_number(description.port),
-    );
+    let formatted_port = com_virtual_abi::format_port_number(description.port);
+    for (target, source) in text_buffer.iter_mut().zip(formatted_port) {
+        *target = source;
+    }
     let mut device_text = unicode_string(&text_buffer);
     let location_buffer = wide_null("com-tool bus");
     let mut location = unicode_string(&location_buffer);
@@ -98,6 +105,7 @@ pub unsafe extern "C" fn evt_child_create(
         )
     };
     if !nt_success(status) {
+        record_child_failure(5, status);
         return status;
     }
     unsafe { call_unsafe_wdf_function_binding!(WdfPdoInitSetDefaultLocale, child_init, 0x0409) };
@@ -132,19 +140,18 @@ pub unsafe extern "C" fn evt_child_create(
         )
     };
     if !nt_success(status) {
+        record_child_failure(6, status);
         return status;
     }
 
     let status = unsafe { initialize_context(device, description.port, description.instance_id) };
     if !nt_success(status) {
-        return status;
-    }
-    let status = unsafe { assign_port_name(device, description.port) };
-    if !nt_success(status) {
+        record_child_failure(7, status);
         return status;
     }
     let status = create_queues(device);
     if !nt_success(status) {
+        record_child_failure(8, status);
         return status;
     }
     unsafe {
@@ -154,7 +161,14 @@ pub unsafe extern "C" fn evt_child_create(
         "[com-tool/virtual] child COM{} instance {} created",
         description.port, description.instance_id
     );
+    crate::record_bus_diagnostic("ComToolChildStage", 9);
+    crate::record_bus_diagnostic("ComToolChildStatus", STATUS_SUCCESS as u32);
     STATUS_SUCCESS
+}
+
+fn record_child_failure(stage: u32, status: NTSTATUS) {
+    crate::record_bus_diagnostic("ComToolChildStage", stage);
+    crate::record_bus_diagnostic("ComToolChildStatus", status as u32);
 }
 
 extern "C" fn evt_child_file_create(device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
@@ -166,6 +180,12 @@ extern "C" fn evt_child_file_create(device: WDFDEVICE, request: WDFREQUEST, _fil
 }
 
 extern "C" fn evt_child_file_close(file: WDFFILEOBJECT) {
+    // The function driver can complete CREATE locally. In that case the
+    // framework can forward CLOSE to this PDO without a lower-stack
+    // WDFFILEOBJECT. WdfFileObjectGetDevice requires a non-null handle.
+    if file.is_null() {
+        return;
+    }
     unsafe {
         let device = call_unsafe_wdf_function_binding!(WdfFileObjectGetDevice, file);
         let context = crate::get_child_context(device as WDFOBJECT);
@@ -838,61 +858,6 @@ extern "C" fn evt_child_cleanup(object: WDFOBJECT) {
     }
 }
 
-unsafe fn assign_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
-    let mut key: WDFKEY = null_mut();
-    let status = unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfDeviceOpenRegistryKey,
-            device,
-            PLUGPLAY_REGKEY_DEVICE,
-            KEY_SET_VALUE,
-            WDF_NO_OBJECT_ATTRIBUTES,
-            &mut key,
-        )
-    };
-    if !nt_success(status) {
-        return status;
-    }
-    let name_buffer = wide_null("PortName");
-    let mut name = unicode_string(&name_buffer);
-    let value_buffer = com_virtual_abi::format_port_number(port);
-    let mut value = unicode_string(&value_buffer);
-    let status = unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfRegistryAssignUnicodeString,
-            key,
-            &mut name,
-            &mut value,
-        )
-    };
-    unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
-    status
-}
-
-fn format_instance_id(output: &mut [u16; 64], value: u64) {
-    copy_wide(output, "PORT_");
-    let mut digits = [0u16; 20];
-    let mut number = value;
-    let mut count = 0usize;
-    loop {
-        digits[count] = b'0' as u16 + (number % 10) as u16;
-        count += 1;
-        number /= 10;
-        if number == 0 {
-            break;
-        }
-    }
-    let mut cursor = output
-        .iter()
-        .position(|ch| *ch == 0)
-        .unwrap_or(output.len());
-    while count != 0 && cursor < output.len() - 1 {
-        count -= 1;
-        output[cursor] = digits[count];
-        cursor += 1;
-    }
-}
-
 fn wide_null(value: &str) -> [u16; 64] {
     let mut output = [0u16; 64];
     copy_wide(&mut output, value);
@@ -902,17 +867,6 @@ fn wide_null(value: &str) -> [u16; 64] {
 fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
     for (index, ch) in value.encode_utf16().take(N - 1).enumerate() {
         output[index] = ch;
-    }
-}
-
-fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u16; M]) {
-    let mut cursor = output.iter().position(|ch| *ch == 0).unwrap_or(N);
-    for &ch in value {
-        if ch == 0 || cursor == N - 1 {
-            break;
-        }
-        output[cursor] = ch;
-        cursor += 1;
     }
 }
 

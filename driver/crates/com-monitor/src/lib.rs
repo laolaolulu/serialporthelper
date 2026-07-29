@@ -78,8 +78,11 @@ pub unsafe fn initialize(driver_handle: WDFDRIVER, registry_path: PCUNICODE_STRI
 }
 
 pub extern "C" fn evt_driver_cleanup(_object: WDFOBJECT) {
-    // Framework child objects own the actual WDF memory and lock lifetimes.
-    unsafe { ring::EVENT_RING.reset_for_teardown() };
+    // Do not clear the globally cached WDF handles here. A parent driver's
+    // cleanup callback can run before cleanup callbacks for its child filter
+    // devices; those callbacks still update EVENT_RING and require its lock.
+    // WDF owns and destroys the memory and spin lock after callbacks drain,
+    // and the module's static state disappears when the driver unloads.
 }
 
 pub extern "C" fn evt_driver_device_add(

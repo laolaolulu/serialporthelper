@@ -100,14 +100,6 @@ impl EventRing {
         STATUS_SUCCESS
     }
 
-    pub unsafe fn reset_for_teardown(&self) {
-        // SAFETY: WDF invokes driver cleanup after child callbacks have drained.
-        let state = unsafe { &mut *self.state.get() };
-        state.buffer = null_mut();
-        state.memory = null_mut();
-        state.lock = null_mut();
-    }
-
     pub unsafe fn add_port(&self, index: u16) -> NTSTATUS {
         if !(1..=256).contains(&index) {
             return STATUS_INVALID_PARAMETER;

@@ -27,6 +27,8 @@ pub(crate) fn create_filter_queue(device: WDFDEVICE) -> NTSTATUS {
         DefaultQueue: 1,
         EvtIoRead: Some(evt_io_read),
         EvtIoWrite: Some(evt_io_write),
+        EvtIoDeviceControl: Some(evt_io_ioctl),
+        EvtIoInternalDeviceControl: Some(evt_io_ioctl),
         ..WDF_IO_QUEUE_CONFIG::default()
     };
     config.Settings.Parallel.NumberOfPresentedRequests = u32::MAX;
@@ -40,6 +42,19 @@ pub(crate) fn create_filter_queue(device: WDFDEVICE) -> NTSTATUS {
             WDF_NO_OBJECT_ATTRIBUTES,
             &mut queue,
         )
+    }
+}
+
+extern "C" fn evt_io_ioctl(
+    queue: WDFQUEUE,
+    request: WDFREQUEST,
+    _output_length: usize,
+    _input_length: usize,
+    _control_code: u32,
+) {
+    unsafe {
+        let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
+        forward_request(device, request);
     }
 }
 
