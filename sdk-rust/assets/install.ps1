@@ -1,10 +1,11 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$PackageDirectory = '',
     [switch]$RestartPorts,
     [switch]$ForceReinstall,
     [switch]$NonInteractive,
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [switch]$WaitForExit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,12 +21,126 @@ $LegacyVirtualPortService = 'com-virtual-port'
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
 
-function Assert-Administrator {
+function Set-ChineseConsoleFont {
+    if ([Console]::IsOutputRedirected) {
+        return
+    }
+    if (-not ('SerialPortHelperInstaller.ConsoleFont' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace SerialPortHelperInstaller
+{
+    public static class ConsoleFont
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct Coord
+        {
+            public Int16 X;
+            public Int16 Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct ConsoleFontInfoEx
+        {
+            public UInt32 Size;
+            public UInt32 FontIndex;
+            public Coord FontSize;
+            public UInt32 FontFamily;
+            public UInt32 FontWeight;
+
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string FaceName;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetStdHandle(Int32 handle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetCurrentConsoleFontEx(
+            IntPtr output, bool maximumWindow,
+            ref ConsoleFontInfoEx information);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetCurrentConsoleFontEx(
+            IntPtr output, bool maximumWindow,
+            ref ConsoleFontInfoEx information);
+
+        public static bool TrySetChineseFont()
+        {
+            IntPtr output = GetStdHandle(-11);
+            ConsoleFontInfoEx information = new ConsoleFontInfoEx();
+            information.Size =
+                (UInt32)Marshal.SizeOf(typeof(ConsoleFontInfoEx));
+            if (!GetCurrentConsoleFontEx(
+                    output, false, ref information))
+                return false;
+
+            string[] candidates = { "新宋体", "NSimSun" };
+            foreach (string candidate in candidates)
+            {
+                information.FaceName = candidate;
+                information.FontFamily = 54;
+                information.FontWeight = 400;
+                if (SetCurrentConsoleFontEx(
+                        output, false, ref information))
+                    return true;
+            }
+            return false;
+        }
+    }
+}
+'@
+    }
+    [void][SerialPortHelperInstaller.ConsoleFont]::TrySetChineseFont()
+}
+
+function Wait-ForInstallerExit {
+    if ($WaitForExit -and -not $NonInteractive) {
+        [void](Read-Host 'Press Enter to close this window. (按 Enter 键关闭此窗口。)')
+    }
+}
+
+function Complete-Installer {
+    param([Parameter(Mandatory = $true)][int]$ExitCode)
+
+    Wait-ForInstallerExit
+    exit $ExitCode
+}
+
+function Test-Administrator {
     $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
-    if (-not $Principal.IsInRole(
-            [Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Run this installer from an elevated PowerShell window.'
+    return $Principal.IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Invoke-ElevatedSelf {
+    Write-Host 'Requesting administrator privileges... (正在请求管理员权限...)'
+    $Arguments = @(
+        '-NoLogo',
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', "`"$PSCommandPath`"",
+        '-PackageDirectory', "`"$PackageDirectory`""
+    )
+    foreach ($Switch in @(
+            'RestartPorts', 'ForceReinstall', 'NonInteractive',
+            'ValidateOnly', 'WaitForExit')) {
+        if (Get-Variable -Name $Switch -ValueOnly) {
+            $Arguments += "-$Switch"
+        }
+    }
+
+    try {
+        $Process = Start-Process -FilePath 'powershell.exe' `
+            -Verb RunAs -ArgumentList $Arguments -Wait -PassThru
+        exit $Process.ExitCode
+    } catch {
+        Write-Error "Failed to request administrator privileges: $($_.Exception.Message) (请求管理员权限失败。)"
+        Wait-ForInstallerExit
+        exit 1
     }
 }
 
@@ -238,7 +353,7 @@ function Set-KmdfServiceBinding {
     $Runtime = Get-ItemProperty -Path $RuntimePath -ErrorAction Stop
     if ($null -eq $Runtime.MajorVersion -or
         $null -eq $Runtime.MinorVersion) {
-        throw 'The installed KMDF runtime version could not be determined.'
+        throw 'The installed KMDF runtime version could not be determined. (无法确定已安装的 KMDF 运行时版本。)'
     }
 
     $BindingPath =
@@ -373,6 +488,15 @@ function Invoke-FullUninstall {
     return $LASTEXITCODE
 }
 
+trap {
+    $ErrorActionPreference = 'Continue'
+    Write-Host "Installation failed: $($_.Exception.Message) (安装失败。)" `
+        -ForegroundColor Red
+    Wait-ForInstallerExit
+    exit 1
+}
+
+Set-ChineseConsoleFont
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
 $CertificatePath = Join-Path $PackageDirectory 'driver-test.cer'
 $ToolInf = Join-Path $PackageDirectory 'com_tool.inf'
@@ -390,7 +514,7 @@ $RequiredFiles = @(
 ) + $Catalogs
 foreach ($Path in $RequiredFiles) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "Unified driver package file is missing: $Path"
+        throw "Unified driver package file is missing: $Path (统一驱动包文件缺失。)"
     }
 }
 
@@ -399,27 +523,32 @@ $Signatures = @($Catalogs | ForEach-Object {
     })
 if ($Signatures.Count -ne 2 -or
     ($Signatures | Where-Object { -not $_.SignerCertificate })) {
-    throw 'Every driver catalog must have an Authenticode signer.'
+    throw 'Every driver catalog must have an Authenticode signer. (每个驱动目录文件都必须具有 Authenticode 签名。)'
 }
 $SignerThumbprints =
     @($Signatures.SignerCertificate.Thumbprint | Sort-Object -Unique)
 if ($SignerThumbprints.Count -ne 1) {
-    throw 'All driver catalogs must be signed by the same certificate.'
+    throw 'All driver catalogs must be signed by the same certificate. (所有驱动目录文件必须由同一个证书签名。)'
 }
 $Certificate =
     [Security.Cryptography.X509Certificates.X509Certificate2]::new(
         $CertificatePath)
 if ($Certificate.Thumbprint -ne $SignerThumbprints[0]) {
-    throw 'driver-test.cer does not match the catalog signer.'
+    throw 'driver-test.cer does not match the catalog signer. (driver-test.cer 与驱动目录签名者不匹配。)'
 }
 if ($ValidateOnly) {
     Write-Host (
         'Unified package validation succeeded. Catalog signature status: ' +
-        (($Signatures.Status | Sort-Object -Unique) -join ', '))
-    exit 0
+        (($Signatures.Status | Sort-Object -Unique) -join ', ') +
+        ' (统一驱动包验证成功。)')
+    Complete-Installer -ExitCode 0
 }
 
-Assert-Administrator
+if (-not (Test-Administrator)) {
+    Invoke-ElevatedSelf
+}
+
+Write-Host 'Installing the SerialPort.Helper driver suite... (正在安装 SerialPort.Helper 驱动套件...)'
 if ($Signatures | Where-Object Status -ne 'Valid') {
     foreach ($Store in @(
             'Cert:\LocalMachine\Root',
@@ -434,82 +563,83 @@ if ($Signatures | Where-Object Status -ne 'Valid') {
             Get-AuthenticodeSignature -LiteralPath $_
         })
     if ($Signatures | Where-Object Status -ne 'Valid') {
-        throw 'Catalog signature validation failed after trusting driver-test.cer.'
+        throw 'Catalog signature validation failed after trusting driver-test.cer. (信任 driver-test.cer 后，驱动目录签名验证仍然失败。)'
     }
 }
 
 $SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
 if ($SuiteComplete -and -not $ForceReinstall) {
-    Write-Host 'The complete com-tool driver suite is already installed.'
-    exit 0
+    Write-Host 'The complete com-tool driver suite is already installed. (完整的 com-tool 驱动套件已经安装。)'
+    Complete-Installer -ExitCode 0
 }
 
 if (-not (Test-CurrentBootTestSigning)) {
     if ($NonInteractive) {
-        throw 'TEST_SIGNING_REQUIRED: Windows is not booted in Test Signing mode.'
+        throw 'TEST_SIGNING_REQUIRED: Windows is not booted in Test Signing mode. (Windows 当前未以测试签名模式启动。)'
     }
-    Write-Warning 'Windows is not currently booted in Test Signing mode.'
-    $Answer = Read-Host 'Enable Test Signing and restart Windows now? [y/N]'
+    Write-Warning 'Windows is not currently booted in Test Signing mode. (Windows 当前未以测试签名模式启动。)'
+    $Answer = Read-Host 'Enable Test Signing and restart Windows now? [y/N] (是否启用测试签名并立即重启 Windows？[y/N])'
     if ($Answer -notmatch '^(?i:y|yes)$') {
-        throw 'Installation cancelled because Test Signing is disabled.'
+        throw 'Installation cancelled because Test Signing is disabled. (测试签名已禁用，安装已取消。)'
     }
     & bcdedit.exe /set testsigning on
     if ($LASTEXITCODE -ne 0) {
-        throw 'Could not enable Test Signing. Check Secure Boot and BitLocker policy.'
+        throw 'Could not enable Test Signing. Check Secure Boot and BitLocker policy. (无法启用测试签名，请检查安全启动和 BitLocker 策略。)'
     }
     Restart-Computer -Force
-    exit 3010
+    Complete-Installer -ExitCode 3010
 }
 
 if ((Test-AnySuiteState) -or $ForceReinstall) {
-    Write-Warning 'Removing the existing driver suite before reinstallation.'
+    Write-Warning 'Removing the existing driver suite before reinstallation. (重新安装前正在删除现有驱动套件。)'
     $UninstallExit = Invoke-FullUninstall
     if ($UninstallExit -ne 0) {
         if ($UninstallExit -eq 3010) {
-            Write-Warning 'A restart is required before the driver suite can be reinstalled.'
-            exit 3010
+            Write-Warning 'A restart is required before the driver suite can be reinstalled. (重新安装驱动套件前必须重启 Windows。)'
+            Complete-Installer -ExitCode 3010
         }
-        throw "Existing driver suite removal failed with exit code $UninstallExit."
+        throw "Existing driver suite removal failed with exit code $UninstallExit. (删除现有驱动套件失败。)"
     }
 }
 
 $RebootRequired = $false
 try {
-    Write-Host 'Staging the com-virtual port package...'
+    Write-Host 'Staging the com-virtual port package... (正在暂存 com-virtual 端口驱动包...)'
     & pnputil.exe /add-driver $VirtualInf
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not stage com_virtual.inf (exit $LASTEXITCODE)."
+        throw "Could not stage com_virtual.inf (exit $LASTEXITCODE). (无法暂存 com_virtual.inf。)"
     }
 
-    Write-Host 'Staging the com-tool bus package...'
+    Write-Host 'Staging the com-tool bus package... (正在暂存 com-tool 总线驱动包...)'
     & pnputil.exe /add-driver $ToolInf
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not stage com_tool.inf (exit $LASTEXITCODE)."
+        throw "Could not stage com_tool.inf (exit $LASTEXITCODE). (无法暂存 com_tool.inf。)"
     }
 
-    Write-Host 'Installing com-tool and creating ROOT\COMVIRTUAL_BUS...'
+    Write-Host 'Installing com-tool and creating ROOT\COMVIRTUAL_BUS... (正在安装 com-tool 并创建虚拟串口根总线...)'
     if (Add-VirtualRootDevice) {
         $RebootRequired = $true
     }
     & pnputil.exe /add-driver $ToolInf /install
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not bind com_tool.inf to the root device (exit $LASTEXITCODE)."
+        throw "Could not bind com_tool.inf to the root device (exit $LASTEXITCODE). (无法将 com_tool.inf 绑定到根设备。)"
     }
     Set-KmdfServiceBinding
     Register-ToolFilter -InfPath $ToolInf
     if (-not (Test-MonitorComplete)) {
-        throw 'com-tool installation did not produce a complete service/filter state.'
+        throw 'com-tool installation did not produce a complete service/filter state. (com-tool 安装后未形成完整的服务和筛选器状态。)'
     }
     if (-not (Test-VirtualComplete)) {
-        throw 'com-tool virtual bus installation did not produce a complete device/service state.'
+        throw 'com-tool virtual bus installation did not produce a complete device/service state. (com-tool 虚拟总线安装后未形成完整的设备和服务状态。)'
     }
 }
 catch {
     $OriginalError = $_
     Write-Warning (
         'Installation failed before rollback: ' +
-        $OriginalError.Exception.Message)
-    Write-Warning 'Installation failed. Removing the entire driver suite...'
+        $OriginalError.Exception.Message +
+        ' (安装在回滚前失败。)')
+    Write-Warning 'Installation failed. Removing the entire driver suite... (安装失败，正在删除整个驱动套件...)'
     $RollbackExit = Invoke-FullUninstall
     $RollbackText = if ($RollbackExit -eq 0) {
         'Full rollback completed.'
@@ -518,19 +648,19 @@ catch {
     } else {
         "Rollback also failed with exit code $RollbackExit."
     }
-    throw "$($OriginalError.Exception.Message) $RollbackText"
+    throw "$($OriginalError.Exception.Message) $RollbackText (安装回滚处理结束。)"
 }
 
 if ($RestartPorts) {
-    Write-Warning 'Restarting all Ports-class devices; serial connections will be interrupted.'
+    Write-Warning 'Restarting all Ports-class devices; serial connections will be interrupted. (正在重启所有端口类设备，串口连接将暂时中断。)'
     & (Join-Path $ScriptDirectory 'restart-ports.ps1')
 } else {
     $RebootRequired = $true
 }
 
-Write-Host 'com-tool driver suite installation completed.'
+Write-Host 'com-tool driver suite installation completed. (com-tool 驱动套件安装完成。)'
 if ($RebootRequired) {
-    Write-Warning 'Restart Windows to finish attaching the monitor to existing serial ports.'
-    exit 3010
+    Write-Warning 'Restart Windows to finish attaching the monitor to existing serial ports. (请重启 Windows，以完成监控驱动与现有串口的连接。)'
+    Complete-Installer -ExitCode 3010
 }
-exit 0
+Complete-Installer -ExitCode 0
