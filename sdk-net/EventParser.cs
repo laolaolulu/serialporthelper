@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 
-namespace SerialPort.Helper;
+namespace Laolaolulu.SerialPort;
 
 internal static class EventParser
 {

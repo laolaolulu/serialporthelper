@@ -2,7 +2,7 @@ using Microsoft.Win32;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-namespace SerialPort.Helper;
+namespace Laolaolulu.SerialPort;
 
 internal static class ComPortDatabase
 {

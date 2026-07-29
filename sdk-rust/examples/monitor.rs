@@ -1,4 +1,4 @@
-use serialport_helper::{Options, Session};
+use laolaolulu_serialport::{Options, Session};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let requested = std::env::args()
@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let data = session.virtual_ports().open_message_channel()?;
-    data.write(port.port, b"hello from serialport-helper")?;
+    data.write(port.port, b"hello from laolaolulu-serialport")?;
     for event in session.monitor().events() {
         let event = event?;
         println!(

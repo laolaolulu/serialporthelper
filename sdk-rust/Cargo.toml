@@ -1,5 +1,5 @@
 [package]
-name = "serialport-helper"
+name = "laolaolulu-serialport"
 version = "0.1.0"
 edition = "2024"
 description = "Unified Windows x64 SDK for serial-port monitoring and virtual serial ports"

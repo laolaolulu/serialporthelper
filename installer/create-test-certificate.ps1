@@ -2,8 +2,10 @@
 param(
     [string]$Subject = 'CN=laolaolulu',
     [string]$OutputDirectory = '',
-    [string]$PfxPassword = 'REDACTED',
-    [switch]$ForceNew
+    [string]$PfxPath = '',
+    [Security.SecureString]$PfxPassword,
+    [switch]$ForceNew,
+    [switch]$RemoveSuperseded
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +13,9 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = $PSScriptRoot
 }
 $RepositoryRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($PfxPath)) {
+    $PfxPath = Join-Path $PSScriptRoot 'com-monitor-test.pfx'
+}
 
 $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
@@ -20,8 +25,12 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $CertificatePath = Join-Path $OutputDirectory 'com-monitor-test.cer'
-$PfxPath = Join-Path $OutputDirectory 'com-monitor-test.pfx'
 $ThumbprintPath = Join-Path $OutputDirectory 'com-monitor-test-thumbprint.txt'
+$PreviousThumbprint = if (Test-Path -LiteralPath $ThumbprintPath) {
+    (Get-Content -LiteralPath $ThumbprintPath -Raw).Trim()
+} else {
+    ''
+}
 
 $Certificate = $null
 if (-not $ForceNew) {
@@ -36,23 +45,57 @@ if (-not $ForceNew) {
 }
 
 if (-not $Certificate) {
+    $KeyExportPolicy = if ([string]::IsNullOrWhiteSpace($PfxPath)) {
+        'NonExportable'
+    } else {
+        'Exportable'
+    }
     $Certificate = New-SelfSignedCertificate `
         -Type CodeSigningCert `
         -Subject $Subject `
-        -FriendlyName 'laolaolulu com-monitor driver test signing' `
+        -FriendlyName 'SerialPort.Helper driver test signing' `
         -CertStoreLocation 'Cert:\CurrentUser\My' `
         -KeyAlgorithm RSA `
         -KeyLength 3072 `
         -HashAlgorithm SHA256 `
-        -KeyExportPolicy Exportable `
+        -KeyExportPolicy $KeyExportPolicy `
         -NotAfter (Get-Date).AddYears(5)
 }
 
 Export-Certificate -Cert $Certificate -FilePath $CertificatePath -Force | Out-Null
-$SecurePfxPassword = ConvertTo-SecureString -String $PfxPassword -AsPlainText -Force
-Export-PfxCertificate -Cert $Certificate -FilePath $PfxPath `
-    -Password $SecurePfxPassword -Force | Out-Null
 Set-Content -Path $ThumbprintPath -Value $Certificate.Thumbprint -Encoding Ascii
+
+if (-not [string]::IsNullOrWhiteSpace($PfxPath)) {
+    $PfxPath = [IO.Path]::GetFullPath($PfxPath)
+    $RepositoryPrefix = $RepositoryRoot.TrimEnd('\') + '\'
+    $FixedTestPfx =
+        [IO.Path]::GetFullPath(
+            (Join-Path $PSScriptRoot 'com-monitor-test.pfx'))
+    if ($PfxPath.StartsWith(
+            $RepositoryPrefix,
+            [StringComparison]::OrdinalIgnoreCase) -and
+        -not $PfxPath.Equals(
+            $FixedTestPfx,
+            [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Only installer\com-monitor-test.pfx may be stored inside the source repository.'
+    }
+    if ($null -eq $PfxPassword) {
+        if (-not [string]::IsNullOrWhiteSpace(
+                $env:SERIAL_PORT_HELPER_PFX_PASSWORD)) {
+            $PfxPassword = ConvertTo-SecureString `
+                $env:SERIAL_PORT_HELPER_PFX_PASSWORD `
+                -AsPlainText -Force
+        } elseif (-not [Console]::IsInputRedirected) {
+            $PfxPassword = Read-Host 'New PFX password' -AsSecureString
+        } else {
+            throw 'Provide -PfxPassword or the SERIAL_PORT_HELPER_PFX_PASSWORD environment variable.'
+        }
+    }
+    $PfxDirectory = Split-Path -Parent $PfxPath
+    New-Item -ItemType Directory -Path $PfxDirectory -Force | Out-Null
+    Export-PfxCertificate -Cert $Certificate -FilePath $PfxPath `
+        -Password $PfxPassword -Force | Out-Null
+}
 
 foreach ($Store in @(
         'Cert:\LocalMachine\Root',
@@ -66,10 +109,27 @@ foreach ($Store in @(
     }
 }
 
+if ($RemoveSuperseded -and
+    -not [string]::IsNullOrWhiteSpace($PreviousThumbprint) -and
+    $PreviousThumbprint -ne $Certificate.Thumbprint) {
+    foreach ($Store in @(
+            'Cert:\CurrentUser\My',
+            'Cert:\LocalMachine\Root',
+            'Cert:\LocalMachine\TrustedPublisher'
+        )) {
+        Get-ChildItem $Store |
+            Where-Object Thumbprint -eq $PreviousThumbprint |
+            Remove-Item -Force
+    }
+    Write-Host "Removed superseded certificate: $PreviousThumbprint"
+}
+
 Write-Host "Certificate: $CertificatePath"
-Write-Host "Private PFX: $PfxPath"
 Write-Host "Thumbprint:  $($Certificate.Thumbprint)"
 Write-Host 'Private key: Cert:\CurrentUser\My'
+if (-not [string]::IsNullOrWhiteSpace($PfxPath)) {
+    Write-Host "Private PFX: $PfxPath"
+}
 
 $InstallerCertificate =
     Join-Path $RepositoryRoot 'installer\driver-test.cer'

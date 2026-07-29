@@ -4,7 +4,7 @@
 1.25 编写，并作为 **Ports 类全局 Upper Filter** 随 COM 设备即插即用自动附加。
 默认监控名单为空，因此未配置的 COM、LPT 和未知 Ports 设备只做透明异步转发。
 
-管理员程序通过标准 Win32 API 打开：
+普通用户程序可通过标准 Win32 API 打开：
 
 ```c
 CreateFileW(L"\\\\.\\com-monitor", ...);
@@ -20,7 +20,7 @@ PnP 枚举后会自动开始采集，拔出后停止，重插后自动恢复。
 ## 已实现功能
 
 - `\Device\com-monitor`、`\DosDevices\com-monitor` KMDF control device；
-- SDDL 仅允许 SYSTEM 和本机管理员访问；
+- SDDL 允许 SYSTEM、本机管理员和已认证用户访问；
 - Ports 类 `{4D36E978-E325-11CE-BFC1-08002BE10318}` Upper Filter；
 - 从每个设备的 `Device Parameters\PortName` 识别 `COM1`–`COM256`；
 - 监控配置不区分大小写，可配置 `COM1`–`COM256`；
@@ -74,15 +74,15 @@ cargo make default
 Inf2Cat 生成的 catalog 默认没有签名。安装前必须使用受目标机器信任的代码签名
 证书签署，或仅在测试机上启用测试签名并使用测试证书。
 
-使用 `installer\com-monitor-test.pfx` 中的测试私钥签名：
+使用固定测试私钥 `installer\com-monitor-test.pfx` 签名：
 
 ```powershell
 cargo make sign-test
 ```
 
 `sign-test` 会先重新构建全部驱动包，再使用 WDK SignTool 对两个 catalog 做
-SHA-256 签名。签名过程直接读取 PFX，不依赖当前用户或本机证书存储。目标测试机
-仍须信任对应的公开证书。
+SHA-256 签名。密码通过安全提示、`-PfxPassword` 或 CI Secret 提供，不保存在
+脚本中。目标测试机仍须信任对应的公开证书。
 
 如需在本机生成专用测试证书（管理员 PowerShell）：
 
@@ -92,11 +92,10 @@ Set-Location C:\SerialPortHelper\driver
 cargo make sign-test
 ```
 
-公开证书保存在 `installer\driver-test.cer`，带私钥的 PFX 保存在
-`installer\com-monitor-test.pfx`。证书生成脚本还会把私钥加入当前用户的
-`Personal` 证书库，并把公开证书加入本机 Trusted Root 和 Trusted Publishers；
-但 `sign-test` 只依赖 PFX 文件。PFX 使用项目约定密码；该证书只能用于测试环境，
-请勿提交到源码仓库。
+公开证书保存在 `installer\driver-test.cer`，固定测试 PFX 保存在
+`installer\com-monitor-test.pfx`。证书生成脚本还会把公开证书加入本机
+Trusted Root 和 Trusted Publishers。除该固定测试 PFX 外，不得向源码仓库
+提交其他私钥文件。
 
 ## 安装与卸载
 

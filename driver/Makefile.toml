@@ -33,7 +33,7 @@ args = [
 ]
 
 [tasks.sign-test]
-description = "Signs both catalogs using installer/com-monitor-test.pfx."
+description = "Signs both catalogs using the fixed test-signing PFX."
 dependencies = ["driver-package"]
 command = "powershell.exe"
 args = [

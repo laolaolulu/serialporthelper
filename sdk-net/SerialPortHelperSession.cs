@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace SerialPort.Helper;
+namespace Laolaolulu.SerialPort;
 
 public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
 {
@@ -327,7 +327,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
                 directory, asset.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             var resource =
-                "SerialPort.Helper.DriverAssets." + asset.Replace('/', '.');
+                "Laolaolulu.SerialPort.DriverAssets." + asset.Replace('/', '.');
             using var input = assembly.GetManifestResourceStream(resource) ??
                 throw new SerialPortHelperException(
                     SerialPortHelperErrorKind.InstallFailed,

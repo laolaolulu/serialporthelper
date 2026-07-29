@@ -1,4 +1,4 @@
-using SerialPort.Helper;
+using Laolaolulu.SerialPort;
 using System.Text;
 
 try
@@ -13,7 +13,7 @@ try
     await using var data = session.VirtualPorts.OpenMessageChannel();
     await data.WriteAsync(
         created.Port,
-        Encoding.UTF8.GetBytes("hello from SerialPort.Helper"));
+        Encoding.UTF8.GetBytes("hello from Laolaolulu.SerialPort"));
 
     using var cancellation = new CancellationTokenSource();
     Console.CancelKeyPress += (_, eventArgs) =>

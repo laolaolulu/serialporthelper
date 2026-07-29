@@ -1,4 +1,4 @@
-namespace SerialPort.Helper;
+namespace Laolaolulu.SerialPort;
 
 public sealed class SerialPortHelperOptions
 {

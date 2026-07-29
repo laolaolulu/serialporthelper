@@ -5,9 +5,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <PackageId>SerialPort.Helper</PackageId>
-    <AssemblyName>SerialPort.Helper</AssemblyName>
-    <RootNamespace>SerialPort.Helper</RootNamespace>
+    <PackageId>Laolaolulu.SerialPort</PackageId>
+    <AssemblyName>Laolaolulu.SerialPort</AssemblyName>
+    <RootNamespace>Laolaolulu.SerialPort</RootNamespace>
     <Version>0.1.0</Version>
     <Authors>laolaolulu</Authors>
     <Description>Unified Windows x64 SDK for serial-port monitoring and virtual serial ports.</Description>
@@ -19,19 +19,19 @@
   <ItemGroup>
     <Compile Remove="examples\**\*.cs" />
     <None Remove="examples\**\*" />
-    <EmbeddedResource Include="DriverAssets\install.ps1" LogicalName="SerialPort.Helper.DriverAssets.install.ps1" />
-    <EmbeddedResource Include="DriverAssets\uninstall.ps1" LogicalName="SerialPort.Helper.DriverAssets.uninstall.ps1" />
-    <EmbeddedResource Include="DriverAssets\restart-ports.ps1" LogicalName="SerialPort.Helper.DriverAssets.restart-ports.ps1" />
-    <EmbeddedResource Include="DriverAssets\driver-test.cer" LogicalName="SerialPort.Helper.DriverAssets.driver-test.cer" />
-    <EmbeddedResource Include="DriverAssets\com_tool.inf" LogicalName="SerialPort.Helper.DriverAssets.com_tool.inf" />
-    <EmbeddedResource Include="DriverAssets\com_tool.sys" LogicalName="SerialPort.Helper.DriverAssets.com_tool.sys" />
-    <EmbeddedResource Include="DriverAssets\com_tool.cat" LogicalName="SerialPort.Helper.DriverAssets.com_tool.cat" />
-    <EmbeddedResource Include="DriverAssets\com_virtual.inf" LogicalName="SerialPort.Helper.DriverAssets.com_virtual.inf" />
-    <EmbeddedResource Include="DriverAssets\com_virtual.sys" LogicalName="SerialPort.Helper.DriverAssets.com_virtual.sys" />
-    <EmbeddedResource Include="DriverAssets\com_virtual.cat" LogicalName="SerialPort.Helper.DriverAssets.com_virtual.cat" />
+    <EmbeddedResource Include="DriverAssets\install.ps1" LogicalName="Laolaolulu.SerialPort.DriverAssets.install.ps1" />
+    <EmbeddedResource Include="DriverAssets\uninstall.ps1" LogicalName="Laolaolulu.SerialPort.DriverAssets.uninstall.ps1" />
+    <EmbeddedResource Include="DriverAssets\restart-ports.ps1" LogicalName="Laolaolulu.SerialPort.DriverAssets.restart-ports.ps1" />
+    <EmbeddedResource Include="DriverAssets\driver-test.cer" LogicalName="Laolaolulu.SerialPort.DriverAssets.driver-test.cer" />
+    <EmbeddedResource Include="DriverAssets\com_tool.inf" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_tool.inf" />
+    <EmbeddedResource Include="DriverAssets\com_tool.sys" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_tool.sys" />
+    <EmbeddedResource Include="DriverAssets\com_tool.cat" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_tool.cat" />
+    <EmbeddedResource Include="DriverAssets\com_virtual.inf" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_virtual.inf" />
+    <EmbeddedResource Include="DriverAssets\com_virtual.sys" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_virtual.sys" />
+    <EmbeddedResource Include="DriverAssets\com_virtual.cat" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_virtual.cat" />
     <None Include="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="SerialPort.Helper.Tests" />
+    <InternalsVisibleTo Include="Laolaolulu.SerialPort.Tests" />
   </ItemGroup>
 </Project>

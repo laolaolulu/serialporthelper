@@ -1,0 +1,290 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish ${{ github.ref_name }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SERIAL_PORT_HELPER_PFX_PASSWORD: ${{ secrets.SERIAL_PORT_HELPER_PFX_PASSWORD }}
+      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+
+      - name: Validate tag and secrets
+        id: version
+        env:
+          RELEASE_TAG_INPUT: ${{ github.ref_name }}
+        run: |
+          $tagPattern = '^v(?<version>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*)|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:(?:0|[1-9]\d*)|\d*[A-Za-z-][0-9A-Za-z-]*))*)?)$'
+          if ($env:RELEASE_TAG_INPUT -notmatch $tagPattern) {
+              throw "Tag '$env:RELEASE_TAG_INPUT' is not a supported SemVer release tag. Expected vX.Y.Z or vX.Y.Z-prerelease."
+          }
+
+          $requiredSecrets = @(
+              'SERIAL_PORT_HELPER_PFX_PASSWORD',
+              'NUGET_API_KEY',
+              'CARGO_REGISTRY_TOKEN'
+          )
+          foreach ($secretName in $requiredSecrets) {
+              $secretValue = [Environment]::GetEnvironmentVariable($secretName)
+              if ([string]::IsNullOrWhiteSpace($secretValue)) {
+                  throw "Required GitHub Actions secret '$secretName' is not configured."
+              }
+          }
+
+          $version = $Matches.version
+          $isPrerelease = $version.Contains('-')
+          $archivePath = Join-Path $env:GITHUB_WORKSPACE `
+              "artifacts\com-tool-windows-x64-$env:RELEASE_TAG_INPUT.zip"
+
+          "tag=$env:RELEASE_TAG_INPUT" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "RELEASE_TAG=$env:RELEASE_TAG_INPUT" >> $env:GITHUB_ENV
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "IS_PRERELEASE=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
+          "RELEASE_ARCHIVE=$archivePath" >> $env:GITHUB_ENV
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Set up Rust release tools
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc
+          cargo install cargo-make --locked
+          cargo install cargo-edit --locked
+
+      - name: Build and test-sign drivers
+        working-directory: driver
+        run: cargo make sign-test
+
+      - name: Prepare SDK driver assets
+        run: |
+          & .\installer\prepare-sdk-assets.ps1 `
+              -RepositoryRoot $env:GITHUB_WORKSPACE
+
+      - name: Build safe installer archive
+        run: |
+          & .\installer\package-release.ps1 `
+              -RepositoryRoot $env:GITHUB_WORKSPACE `
+              -OutputPath $env:RELEASE_ARCHIVE
+
+      - name: Apply tag version to SDK packages
+        run: |
+          cargo set-version $env:RELEASE_VERSION `
+              --manifest-path .\sdk-rust\Cargo.toml
+
+          $metadata = cargo metadata --no-deps --format-version 1 `
+              --manifest-path .\sdk-rust\Cargo.toml |
+              ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $metadata.packages.Count -ne 1) {
+              throw 'Unable to resolve the Rust SDK package metadata.'
+          }
+          $cargoPackageName = $metadata.packages[0].name
+          "CARGO_PACKAGE_NAME=$cargoPackageName" >> $env:GITHUB_ENV
+
+      - name: Pack NuGet SDK
+        run: |
+          $outputDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts\nuget'
+          dotnet pack .\sdk-net\SerialPort.Helper.csproj `
+              --configuration Release `
+              --output $outputDirectory `
+              -p:Version=$env:RELEASE_VERSION
+          if ($LASTEXITCODE -ne 0) {
+              throw "dotnet pack failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Validate release packages
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+          $archive = [IO.Compression.ZipFile]::OpenRead($env:RELEASE_ARCHIVE)
+          try {
+              $archiveEntries = @($archive.Entries.FullName)
+              if ($archiveEntries | Where-Object {
+                      [IO.Path]::GetExtension($_) -in @('.pfx', '.p12', '.pvk', '.key')
+                  }) {
+                  throw 'The installer release archive contains private-key material.'
+              }
+              $requiredArchiveFiles = @(
+                  'com-tool/com_tool.inf',
+                  'com-tool/com_tool.sys',
+                  'com-tool/com_tool.cat',
+                  'com-tool/com_virtual.inf',
+                  'com-tool/com_virtual.sys',
+                  'com-tool/com_virtual.cat',
+                  'com-tool/driver-test.cer',
+                  'com-tool/install.ps1',
+                  'com-tool/uninstall.ps1'
+              )
+              foreach ($requiredFile in $requiredArchiveFiles) {
+                  $normalizedRequired = $requiredFile.Replace('/', '\')
+                  $found = $archiveEntries | Where-Object {
+                      $_.Replace('/', '\') -eq $normalizedRequired
+                  }
+                  if (-not $found) {
+                      throw "Installer archive is missing '$requiredFile'."
+                  }
+              }
+          }
+          finally {
+              $archive.Dispose()
+          }
+
+          $nugetDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts\nuget'
+          $nugetPackages = @(
+              Get-ChildItem -LiteralPath $nugetDirectory -Filter '*.nupkg' |
+                  Where-Object { $_.Name -notlike '*.snupkg' }
+          )
+          if ($nugetPackages.Count -ne 1) {
+              throw "Expected one NuGet package, found $($nugetPackages.Count)."
+          }
+          $nugetPackage = $nugetPackages[0]
+          $nugetArchive = [IO.Compression.ZipFile]::OpenRead($nugetPackage.FullName)
+          try {
+              if ($nugetArchive.Entries.FullName | Where-Object {
+                      [IO.Path]::GetExtension($_) -in @('.pfx', '.p12', '.pvk', '.key')
+                  }) {
+                  throw 'The NuGet package contains private-key material.'
+              }
+              $nuspecEntry = @(
+                  $nugetArchive.Entries |
+                      Where-Object { $_.FullName -like '*.nuspec' }
+              )
+              if ($nuspecEntry.Count -ne 1) {
+                  throw 'Unable to locate exactly one nuspec in the NuGet package.'
+              }
+              $reader = [IO.StreamReader]::new($nuspecEntry[0].Open())
+              try {
+                  [xml]$nuspec = $reader.ReadToEnd()
+              }
+              finally {
+                  $reader.Dispose()
+              }
+              if ($nuspec.package.metadata.version -ne $env:RELEASE_VERSION) {
+                  throw "NuGet package version '$($nuspec.package.metadata.version)' does not match '$env:RELEASE_VERSION'."
+              }
+          }
+          finally {
+              $nugetArchive.Dispose()
+          }
+          "NUGET_PACKAGE=$($nugetPackage.FullName)" >> $env:GITHUB_ENV
+
+          $cargoFiles = @(
+              cargo package --list --allow-dirty `
+                  --manifest-path .\sdk-rust\Cargo.toml
+          )
+          if ($LASTEXITCODE -ne 0) {
+              throw "cargo package --list failed with exit code $LASTEXITCODE."
+          }
+          if ($cargoFiles | Where-Object {
+                  [IO.Path]::GetExtension($_) -in @('.pfx', '.p12', '.pvk', '.key')
+              }) {
+              throw 'The Rust crate file list contains private-key material.'
+          }
+
+      - name: Dry-run crates.io publication
+        run: |
+          cargo publish --dry-run --allow-dirty `
+              --manifest-path .\sdk-rust\Cargo.toml
+          if ($LASTEXITCODE -ne 0) {
+              throw "cargo publish --dry-run failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Create GitHub Release
+        run: |
+          gh release view $env:RELEASE_TAG `
+              --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+              gh release upload $env:RELEASE_TAG $env:RELEASE_ARCHIVE `
+                  --repo $env:GITHUB_REPOSITORY `
+                  --clobber
+          }
+          else {
+              $arguments = @(
+                  'release', 'create',
+                  $env:RELEASE_TAG,
+                  $env:RELEASE_ARCHIVE,
+                  '--repo', $env:GITHUB_REPOSITORY,
+                  '--title', $env:RELEASE_TAG,
+                  '--generate-notes'
+              )
+              if ($env:IS_PRERELEASE -eq 'true') {
+                  $arguments += '--prerelease'
+              }
+              & gh @arguments
+          }
+          if ($LASTEXITCODE -ne 0) {
+              throw "GitHub Release creation failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Publish NuGet SDK
+        run: |
+          dotnet nuget push $env:NUGET_PACKAGE `
+              --api-key $env:NUGET_API_KEY `
+              --source https://api.nuget.org/v3/index.json `
+              --skip-duplicate
+          if ($LASTEXITCODE -ne 0) {
+              throw "NuGet publication failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Publish Rust SDK
+        run: |
+          $packageName = [Uri]::EscapeDataString($env:CARGO_PACKAGE_NAME)
+          $packageVersion = [Uri]::EscapeDataString($env:RELEASE_VERSION)
+          $versionUrl = "https://crates.io/api/v1/crates/$packageName/$packageVersion"
+          $headers = @{
+              'User-Agent' = 'SerialPortHelper GitHub Actions release workflow'
+          }
+          $versionExists = $false
+          try {
+              $publishedVersion = Invoke-RestMethod `
+                  -Uri $versionUrl `
+                  -Headers $headers
+              $versionExists = $publishedVersion.version.num -eq $env:RELEASE_VERSION
+          }
+          catch {
+              $statusCode = if ($_.Exception.Response) {
+                  [int]$_.Exception.Response.StatusCode
+              } else {
+                  0
+              }
+              if ($statusCode -ne 404) {
+                  throw
+              }
+          }
+
+          if ($versionExists) {
+              Write-Host "$env:CARGO_PACKAGE_NAME $env:RELEASE_VERSION already exists on crates.io; skipping."
+          }
+          else {
+              cargo publish --allow-dirty `
+                  --manifest-path .\sdk-rust\Cargo.toml
+              if ($LASTEXITCODE -ne 0) {
+                  throw "crates.io publication failed with exit code $LASTEXITCODE."
+              }
+          }

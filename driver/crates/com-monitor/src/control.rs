@@ -30,7 +30,7 @@ crate::wdf_size_const!(WDF_FILEOBJECT_CONFIG_SIZE, WDF_FILEOBJECT_CONFIG);
 static PENDING_READ_QUEUE: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 
 pub unsafe fn create(driver: WDFDRIVER, registry_path: PCUNICODE_STRING) -> NTSTATUS {
-    let sddl_text = wide_null("D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+    let sddl_text = wide_null("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)");
     let mut sddl = unicode_string(&sddl_text);
 
     // SAFETY: Driver is live and SDDL is a valid counted string.

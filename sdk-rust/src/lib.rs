@@ -1,7 +1,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 #[cfg(not(all(windows, target_arch = "x86_64")))]
-compile_error!("serialport-helper supports Windows x64 targets only");
+compile_error!("laolaolulu-serialport supports Windows x64 targets only");
 
 mod error;
 mod event;

@@ -2,7 +2,7 @@ using Microsoft.Win32.SafeHandles;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-namespace SerialPort.Helper;
+namespace Laolaolulu.SerialPort;
 
 public sealed class VirtualPortsClient : IDisposable
 {

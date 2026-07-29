@@ -1,6 +1,6 @@
 using Microsoft.Win32;
 
-namespace SerialPort.Helper;
+namespace Laolaolulu.SerialPort;
 
 internal static class VirtualPortIdentity
 {

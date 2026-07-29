@@ -65,18 +65,21 @@ C:\SerialPortHelper\installer
 
 ## 测试签名
 
-`scripts\sign-test.ps1` 直接读取
-`C:\SerialPortHelper\installer\com-monitor-test.pfx`，一次签署：
+`scripts\sign-test.ps1` 默认读取固定测试私钥
+`installer\com-monitor-test.pfx`，一次签署：
 
 - `com_tool.cat`
 - `com_virtual.cat`
 
-签名不依赖当前用户或本机证书存储。如需生成测试证书，请在管理员
-PowerShell 中运行：
+如需生成测试证书，请在管理员 PowerShell 中运行：
 
 ```powershell
 C:\SerialPortHelper\installer\create-test-certificate.ps1 -ForceNew
 ```
+
+PFX 密码不写入脚本，签名时通过安全提示、`-PfxPassword` 或
+`SERIAL_PORT_HELPER_PFX_PASSWORD` CI 环境变量提供。也可以通过
+`-Thumbprint` 改用当前用户 `Personal` 证书库中的私钥。
 
 公开证书保存在 `installer\driver-test.cer`。测试机仍须信任该证书并以
 Test Signing 模式启动。

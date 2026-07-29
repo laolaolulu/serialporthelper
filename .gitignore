@@ -7,3 +7,12 @@
 /sdk-net.tests/obj/
 /sdk-rust/target/
 /sdk-rust/Cargo.lock
+
+# Private keys and certificate bundles must never be committed.
+*.pfx
+*.p12
+*.pvk
+*.key
+
+# This repository intentionally carries one fixed test-signing identity.
+!/installer/com-monitor-test.pfx
