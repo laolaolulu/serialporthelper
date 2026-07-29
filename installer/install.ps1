@@ -13,9 +13,10 @@ if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
     $PackageDirectory = $ScriptDirectory
 }
 
-$MonitorService = 'com-monitor'
-$VirtualBusService = 'com-virtual'
-$VirtualPortService = 'com-virtual-port'
+$ToolService = 'com-tool'
+$VirtualService = 'com-virtual'
+$LegacyMonitorService = 'com-monitor'
+$LegacyVirtualPortService = 'com-virtual-port'
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
 
@@ -80,27 +81,29 @@ function Get-PortsUpperFilters {
 
 function Test-MonitorComplete {
     $ServiceExists =
-        Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$MonitorService"
+        Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService"
     $FilterExists = Get-PortsUpperFilters |
         Where-Object {
             [string]::Equals(
-                $_, $MonitorService, [StringComparison]::OrdinalIgnoreCase)
+                $_, $ToolService, [StringComparison]::OrdinalIgnoreCase)
         }
     return $ServiceExists -and [bool]$FilterExists
 }
 
 function Test-VirtualComplete {
     $BusService =
-        Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$VirtualBusService"
+        Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService"
     $RootDevice = Get-PnpDevice -ErrorAction SilentlyContinue |
         Where-Object { $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' } |
         Select-Object -First 1
     $PortPackage = Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
         Where-Object {
             [IO.Path]::GetFileName($_.OriginalFileName) -eq
-                'com_virtual_port.inf'
+                'com_virtual.inf'
         } |
         Select-Object -First 1
+    # The com-virtual service is materialized only when the first child COM
+    # device is enumerated, so an empty virtual bus is complete without it.
     return $BusService -and [bool]$RootDevice -and [bool]$PortPackage
 }
 
@@ -110,12 +113,13 @@ function Test-AnySuiteState {
     }
     if (Get-PortsUpperFilters | Where-Object {
             [string]::Equals(
-                $_, $MonitorService, [StringComparison]::OrdinalIgnoreCase)
+                $_, $ToolService, [StringComparison]::OrdinalIgnoreCase)
         }) {
         return $true
     }
     foreach ($Service in @(
-            $MonitorService, $VirtualBusService, $VirtualPortService)) {
+            $ToolService, $VirtualService,
+            $LegacyMonitorService, $LegacyVirtualPortService)) {
         if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Service") {
             return $true
         }
@@ -123,7 +127,9 @@ function Test-AnySuiteState {
     if (Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
         Where-Object {
             [IO.Path]::GetFileName($_.OriginalFileName) -in @(
-                'com_virtual_bus.inf', 'com_virtual_port.inf')
+                'com_tool.inf', 'com_virtual.inf',
+                'com_monitor.inf', 'com_virtual_bus.inf',
+                'com_virtual_port.inf')
         } | Select-Object -First 1) {
         return $true
     }
@@ -134,7 +140,7 @@ function Test-AnySuiteState {
         } | Select-Object -First 1)
 }
 
-function Install-MonitorPackage {
+function Register-ToolFilter {
     param([Parameter(Mandatory = $true)][string]$InfPath)
 
     if (-not ('SerialPortHelperInstaller.DriverSetup' -as [type])) {
@@ -147,18 +153,11 @@ namespace SerialPortHelperInstaller
 {
     public static class DriverSetup
     {
-        private const UInt32 DIIRFLAG_FORCE_INF = 0x00000002;
         private const UInt32 DIOCR_INSTALLER = 0x00000001;
         private const UInt32 KEY_READ_WRITE = 0x0002001F;
         private const UInt32 INF_STYLE_WIN4 = 0x00000002;
         private const UInt32 SPINST_REGISTRY = 0x00000004;
         private static readonly IntPtr InvalidHandle = new IntPtr(-1);
-
-        [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool DiInstallDriverW(
-            IntPtr parentWindow, string infPath, UInt32 flags,
-            [MarshalAs(UnmanagedType.Bool)] out bool needReboot);
 
         [DllImport("setupapi.dll", EntryPoint = "SetupDiOpenClassRegKey",
             SetLastError = true)]
@@ -186,15 +185,6 @@ namespace SerialPortHelperInstaller
         [DllImport("advapi32.dll")]
         private static extern Int32 RegCloseKey(IntPtr key);
 
-        public static bool InstallMonitor(string infPath)
-        {
-            bool needReboot;
-            if (!DiInstallDriverW(
-                    IntPtr.Zero, infPath, DIIRFLAG_FORCE_INF, out needReboot))
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            return needReboot;
-        }
-
         public static void RegisterPortsFilter(string infPath)
         {
             Guid portsClass =
@@ -215,7 +205,7 @@ namespace SerialPortHelperInstaller
                         Marshal.GetLastWin32Error(),
                         "SetupOpenInfFile failed at line " + errorLine);
                 if (!SetupInstallFromInfSectionW(
-                        IntPtr.Zero, infHandle, "ComMonitor.PortsClassFilter",
+                        IntPtr.Zero, infHandle, "ComTool.PortsClassFilter",
                         SPINST_REGISTRY, classKey, null, 0, IntPtr.Zero,
                         IntPtr.Zero, IntPtr.Zero, IntPtr.Zero))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -232,10 +222,7 @@ namespace SerialPortHelperInstaller
 '@
     }
 
-    $NeedReboot =
-        [SerialPortHelperInstaller.DriverSetup]::InstallMonitor($InfPath)
     [SerialPortHelperInstaller.DriverSetup]::RegisterPortsFilter($InfPath)
-    return $NeedReboot
 }
 
 function Set-KmdfServiceBinding {
@@ -248,7 +235,7 @@ function Set-KmdfServiceBinding {
     }
 
     $BindingPath =
-        "HKLM:\SYSTEM\CurrentControlSet\Services\$MonitorService\Parameters\Wdf"
+        "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService\Parameters\Wdf"
     New-Item -Path $BindingPath -Force | Out-Null
     New-ItemProperty -Path $BindingPath -Name KmdfLibraryVersion `
         -PropertyType String -Value '1.25' -Force | Out-Null
@@ -324,9 +311,9 @@ namespace SerialPortHelperInstaller
                 data.cbSize =
                     (UInt32)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
                 if (!SetupDiCreateDeviceInfo(
-                        set, "com-virtual virtual serial bus",
+                        set, "com-tool virtual serial bus",
                         ref systemClass,
-                        "com-virtual virtual serial bus", IntPtr.Zero,
+                        "com-tool virtual serial bus", IntPtr.Zero,
                         1, ref data))
                     Marshal.ThrowExceptionForHR(
                         Marshal.GetHRForLastWin32Error());
@@ -375,24 +362,18 @@ function Invoke-FullUninstall {
 }
 
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
-$MonitorDirectory = $PackageDirectory
-$VirtualDirectory = $PackageDirectory
 $CertificatePath = Join-Path $PackageDirectory 'driver-test.cer'
-$MonitorInf = Join-Path $MonitorDirectory 'com_monitor.inf'
-$VirtualPortInf = Join-Path $VirtualDirectory 'com_virtual_port.inf'
-$VirtualBusInf = Join-Path $VirtualDirectory 'com_virtual_bus.inf'
+$ToolInf = Join-Path $PackageDirectory 'com_tool.inf'
+$VirtualInf = Join-Path $PackageDirectory 'com_virtual.inf'
 $Catalogs = @(
-    (Join-Path $MonitorDirectory 'com_monitor.cat'),
-    (Join-Path $VirtualDirectory 'com_virtual_port.cat'),
-    (Join-Path $VirtualDirectory 'com_virtual_bus.cat')
+    (Join-Path $PackageDirectory 'com_tool.cat'),
+    (Join-Path $PackageDirectory 'com_virtual.cat')
 )
 $RequiredFiles = @(
-    $MonitorInf,
-    (Join-Path $MonitorDirectory 'com_monitor.sys'),
-    $VirtualPortInf,
-    (Join-Path $VirtualDirectory 'com_virtual_port.sys'),
-    $VirtualBusInf,
-    (Join-Path $VirtualDirectory 'com_virtual.sys'),
+    $ToolInf,
+    (Join-Path $PackageDirectory 'com_tool.sys'),
+    $VirtualInf,
+    (Join-Path $PackageDirectory 'com_virtual.sys'),
     $CertificatePath
 ) + $Catalogs
 foreach ($Path in $RequiredFiles) {
@@ -404,7 +385,7 @@ foreach ($Path in $RequiredFiles) {
 $Signatures = @($Catalogs | ForEach-Object {
         Get-AuthenticodeSignature -LiteralPath $_
     })
-if ($Signatures.Count -ne 3 -or
+if ($Signatures.Count -ne 2 -or
     ($Signatures | Where-Object { -not $_.SignerCertificate })) {
     throw 'Every driver catalog must have an Authenticode signer.'
 }
@@ -447,7 +428,7 @@ if ($Signatures | Where-Object Status -ne 'Valid') {
 
 $SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
 if ($SuiteComplete -and -not $ForceReinstall) {
-    Write-Host 'The complete SerialPort.Helper driver suite is already installed.'
+    Write-Host 'The complete com-tool driver suite is already installed.'
     exit 0
 }
 
@@ -482,31 +463,23 @@ if ((Test-AnySuiteState) -or $ForceReinstall) {
 
 $RebootRequired = $false
 try {
-    Write-Host 'Installing com-monitor and registering the Ports-class filter...'
-    if (Install-MonitorPackage -InfPath $MonitorInf) {
+    Write-Host 'Staging the com-virtual port package...'
+    & pnputil.exe /add-driver $VirtualInf
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not stage com_virtual.inf (exit $LASTEXITCODE)."
+    }
+
+    Write-Host 'Installing com-tool and creating ROOT\COMVIRTUAL_BUS...'
+    if (Add-VirtualRootDevice -InfPath (Resolve-Path $ToolInf).Path) {
         $RebootRequired = $true
     }
     Set-KmdfServiceBinding
+    Register-ToolFilter -InfPath $ToolInf
     if (-not (Test-MonitorComplete)) {
-        throw 'com-monitor installation did not produce a complete service/filter state.'
-    }
-
-    Write-Host 'Staging the com-virtual port and bus packages...'
-    & pnputil.exe /add-driver $VirtualPortInf
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not stage com_virtual_port.inf (exit $LASTEXITCODE)."
-    }
-    & pnputil.exe /add-driver $VirtualBusInf
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not stage com_virtual_bus.inf (exit $LASTEXITCODE)."
-    }
-
-    Write-Host 'Creating ROOT\COMVIRTUAL_BUS...'
-    if (Add-VirtualRootDevice -InfPath (Resolve-Path $VirtualBusInf).Path) {
-        $RebootRequired = $true
+        throw 'com-tool installation did not produce a complete service/filter state.'
     }
     if (-not (Test-VirtualComplete)) {
-        throw 'com-virtual installation did not produce a complete device/service state.'
+        throw 'com-tool virtual bus installation did not produce a complete device/service state.'
     }
 }
 catch {
@@ -530,7 +503,7 @@ if ($RestartPorts) {
     $RebootRequired = $true
 }
 
-Write-Host 'SerialPort.Helper driver suite installation completed.'
+Write-Host 'com-tool driver suite installation completed.'
 if ($RebootRequired) {
     Write-Warning 'Restart Windows to finish attaching the monitor to existing serial ports.'
     exit 3010

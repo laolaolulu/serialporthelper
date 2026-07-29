@@ -19,9 +19,8 @@ $PfxPath = (Resolve-Path -LiteralPath $PfxPath).Path
 
 $InstallerRoot = Join-Path (Split-Path -Parent $ProjectRoot) 'installer'
 $CatalogPaths = @(
-    (Join-Path $InstallerRoot 'com_monitor.cat')
-    (Join-Path $InstallerRoot 'com_virtual_bus.cat')
-    (Join-Path $InstallerRoot 'com_virtual_port.cat')
+    (Join-Path $InstallerRoot 'com_tool.cat')
+    (Join-Path $InstallerRoot 'com_virtual.cat')
 )
 
 $SignTool = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin') `
@@ -42,4 +41,4 @@ foreach ($CatalogPath in $CatalogPaths) {
     }
 }
 
-Write-Host 'Test-signed all three driver catalogs.'
+Write-Host 'Test-signed both driver catalogs.'

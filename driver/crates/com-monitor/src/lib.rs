@@ -13,19 +13,13 @@ mod ring;
 mod wdf_compat;
 mod wdf_context;
 
-#[cfg(not(test))]
-extern crate wdk_panic;
-
 use core::sync::atomic::AtomicU16;
 
 use wdk::{nt_success, println};
 use wdk_sys::{
-    DRIVER_OBJECT, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT, REG_DWORD, RTL_REGISTRY_ABSOLUTE,
-    STATUS_SUCCESS, WDF_DRIVER_CONFIG, WDFDRIVER, WDFOBJECT, WDFREQUEST,
-    call_unsafe_wdf_function_binding,
+    NTSTATUS, PCUNICODE_STRING, REG_DWORD, RTL_REGISTRY_ABSOLUTE, STATUS_SUCCESS, WDFDRIVER,
+    WDFOBJECT, WDFREQUEST, call_unsafe_wdf_function_binding,
 };
-
-use crate::wdf_compat::ObjectAttributes;
 
 macro_rules! wdf_size_const {
     ($name:ident, $ty:ty) => {
@@ -54,46 +48,14 @@ pub struct ClientContext {
 }
 crate::wdf_context::declare_context_type_with_name!(ClientContext, get_client_context);
 
-wdf_size_const!(WDF_DRIVER_CONFIG_SIZE, WDF_DRIVER_CONFIG);
-
-/// Windows/KMDF driver entry point.
+/// Initializes the monitor subsystem after the containing driver created its
+/// WDFDRIVER.
 ///
 /// # Safety
 ///
-/// Both arguments are supplied by the Windows I/O manager.
-// SAFETY: KMDF requires this exported symbol name.
-#[unsafe(export_name = "DriverEntry")]
-pub unsafe extern "system" fn driver_entry(
-    driver: &mut DRIVER_OBJECT,
-    registry_path: PCUNICODE_STRING,
-) -> NTSTATUS {
-    let mut config = WDF_DRIVER_CONFIG {
-        Size: WDF_DRIVER_CONFIG_SIZE,
-        EvtDriverDeviceAdd: Some(device::evt_driver_device_add),
-        ..WDF_DRIVER_CONFIG::default()
-    };
-
-    let mut attributes = ObjectAttributes::new(core::ptr::null());
-    attributes.evt_cleanup_callback = Some(evt_driver_cleanup);
-    let mut driver_handle: WDFDRIVER = core::ptr::null_mut();
-
-    // SAFETY: DriverEntry arguments are valid and all local pointers outlive
-    // the framework call.
-    let status = unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfDriverCreate,
-            driver as PDRIVER_OBJECT,
-            registry_path,
-            attributes.as_wdf(),
-            &mut config,
-            &mut driver_handle,
-        )
-    };
-    if !nt_success(status) {
-        record_init_status(registry_path, 10, status);
-        return status;
-    }
-
+/// `driver_handle` and `registry_path` must belong to the live containing
+/// driver, and this function must be called exactly once before PnP callbacks.
+pub unsafe fn initialize(driver_handle: WDFDRIVER, registry_path: PCUNICODE_STRING) -> NTSTATUS {
     // SAFETY: DriverEntry is single-threaded and precedes device callbacks.
     let status = unsafe { ring::EVENT_RING.initialize() };
     if !nt_success(status) {
@@ -115,9 +77,16 @@ pub unsafe extern "system" fn driver_entry(
     STATUS_SUCCESS
 }
 
-extern "C" fn evt_driver_cleanup(_object: WDFOBJECT) {
+pub extern "C" fn evt_driver_cleanup(_object: WDFOBJECT) {
     // Framework child objects own the actual WDF memory and lock lifetimes.
     unsafe { ring::EVENT_RING.reset_for_teardown() };
+}
+
+pub extern "C" fn evt_driver_device_add(
+    driver: WDFDRIVER,
+    device_init: *mut wdk_sys::WDFDEVICE_INIT,
+) -> NTSTATUS {
+    device::evt_driver_device_add(driver, device_init)
 }
 
 pub(crate) fn complete_request(request: WDFREQUEST, status: NTSTATUS, information: usize) {

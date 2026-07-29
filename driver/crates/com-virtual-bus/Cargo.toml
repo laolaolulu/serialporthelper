@@ -1,11 +1,11 @@
 [package]
-name = "com-virtual"
+name = "com-tool"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "KMDF virtual serial bus and Win32 bridge control device"
+description = "KMDF serial monitor filter, virtual serial bus, and Win32 bridge"
 
 [package.metadata.wdk.driver-model]
 driver-type = "KMDF"
@@ -19,6 +19,7 @@ crate-type = ["cdylib"]
 wdk-build.workspace = true
 
 [dependencies]
+com-monitor-core.workspace = true
 com-virtual-abi.workspace = true
 paste.workspace = true
 wdk.workspace = true

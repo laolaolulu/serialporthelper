@@ -38,11 +38,10 @@ use windows_sys::Win32::{
     UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
-const SERVICE_NAME: &str = "com-monitor";
+const SERVICE_NAME: &str = "com-tool";
 const DEVICE_PATH: &str = r"\\.\com-monitor";
 const CLASS_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}";
-const VIRTUAL_BUS_SERVICE: &str = "com-virtual";
 const VIRTUAL_ROOT_KEY: &str = r"SYSTEM\CurrentControlSet\Enum\ROOT\COMVIRTUAL_BUS";
 
 #[derive(Debug, Clone)]
@@ -487,7 +486,6 @@ fn normalize_port(name: &str) -> Result<String> {
 
 fn installation_complete() -> Result<bool> {
     Ok(service_exists(SERVICE_NAME)?
-        && service_exists(VIRTUAL_BUS_SERVICE)?
         && upper_filters_contains_service()?
         && registry_key_exists(VIRTUAL_ROOT_KEY))
 }
@@ -776,40 +774,28 @@ fn extract_assets() -> Result<PathBuf> {
             include_bytes!("../assets/driver-test.cer").as_slice(),
         ),
         (
-            "com_monitor.inf",
-            include_bytes!("../assets/com_monitor.inf").as_slice(),
+            "com_tool.inf",
+            include_bytes!("../assets/com_tool.inf").as_slice(),
         ),
         (
-            "com_monitor.sys",
-            include_bytes!("../assets/com_monitor.sys").as_slice(),
+            "com_tool.sys",
+            include_bytes!("../assets/com_tool.sys").as_slice(),
         ),
         (
-            "com_monitor.cat",
-            include_bytes!("../assets/com_monitor.cat").as_slice(),
+            "com_tool.cat",
+            include_bytes!("../assets/com_tool.cat").as_slice(),
         ),
         (
-            "com_virtual_bus.inf",
-            include_bytes!("../assets/com_virtual_bus.inf").as_slice(),
+            "com_virtual.inf",
+            include_bytes!("../assets/com_virtual.inf").as_slice(),
         ),
         (
             "com_virtual.sys",
             include_bytes!("../assets/com_virtual.sys").as_slice(),
         ),
         (
-            "com_virtual_bus.cat",
-            include_bytes!("../assets/com_virtual_bus.cat").as_slice(),
-        ),
-        (
-            "com_virtual_port.inf",
-            include_bytes!("../assets/com_virtual_port.inf").as_slice(),
-        ),
-        (
-            "com_virtual_port.sys",
-            include_bytes!("../assets/com_virtual_port.sys").as_slice(),
-        ),
-        (
-            "com_virtual_port.cat",
-            include_bytes!("../assets/com_virtual_port.cat").as_slice(),
+            "com_virtual.cat",
+            include_bytes!("../assets/com_virtual.cat").as_slice(),
         ),
     ] {
         let target = directory.join(name);

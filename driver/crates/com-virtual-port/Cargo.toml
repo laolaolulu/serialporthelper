@@ -1,11 +1,11 @@
 [package]
-name = "com-virtual-port"
+name = "com-virtual"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "KMDF Ports-class presentation driver for com-virtual"
+description = "KMDF Ports-class presentation driver for com-tool"
 
 [package.metadata.wdk.driver-model]
 driver-type = "KMDF"

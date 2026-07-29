@@ -80,13 +80,13 @@ pub unsafe extern "C" fn evt_child_create(
     }
 
     let mut text_buffer = [0u16; 64];
-    copy_wide(&mut text_buffer, "com-virtual serial port ");
+    copy_wide(&mut text_buffer, "com-tool virtual serial port ");
     append_wide(
         &mut text_buffer,
         &com_virtual_abi::format_port_number(description.port),
     );
     let mut device_text = unicode_string(&text_buffer);
-    let location_buffer = wide_null("com-virtual bus");
+    let location_buffer = wide_null("com-tool bus");
     let mut location = unicode_string(&location_buffer);
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn evt_child_create(
         crate::registry::PORTS.attach_child(description.port, description.instance_id, device)
     };
     println!(
-        "[com-virtual] child COM{} instance {} created",
+        "[com-tool/virtual] child COM{} instance {} created",
         description.port, description.instance_id
     );
     STATUS_SUCCESS

@@ -1,7 +1,7 @@
 # serialport-helper
 
-Windows 10 1903+ x64 统一 Rust SDK，同时封装 `com-monitor` 串口监控过滤驱动和
-`com-virtual` 动态虚拟串口驱动。
+Windows 10 1903+ x64 统一 Rust SDK，同时封装 `com-tool` 监控/虚拟总线驱动和
+`com-virtual` 虚拟串口功能驱动。
 
 ```rust,no_run
 use serialport_helper::{Options, Session};

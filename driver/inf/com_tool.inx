@@ -1,4 +1,4 @@
-; com-virtual KMDF root-enumerated virtual serial bus.
+; com-tool KMDF Ports-class upper filter and root-enumerated virtual serial bus.
 
 [Version]
 Signature   = "$WINDOWS NT$"
@@ -6,7 +6,7 @@ Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
 DriverVer   = *
-CatalogFile = com_virtual_bus.cat
+CatalogFile = com_tool.cat
 PnpLockDown = 1
 
 [Manufacturer]
@@ -22,34 +22,44 @@ Bus.CopyFiles = 13
 1 = %DiskName%,,,""
 
 [SourceDisksFiles]
-com_virtual.sys = 1
+com_tool.sys = 1
 
 [Bus.Install.NT]
 CopyFiles = Bus.CopyFiles
 
 [Bus.Install.NT.Services]
-AddService = com-virtual,0x00000002,Bus.Service
+AddService = com-tool,0x00000002,ComTool.Service
 
 [Bus.Install.NT.Wdf]
-KmdfService = com-virtual,Bus.Wdf
+KmdfService = com-tool,ComTool.Wdf
 
 [Bus.CopyFiles]
-com_virtual.sys
+com_tool.sys
 
-[Bus.Service]
+[ComTool.Service]
 DisplayName   = %BusServiceName%
 Description   = %BusServiceName%
 ServiceType   = 1
 StartType     = 3
 ErrorControl  = 1
-ServiceBinary = %13%\com_virtual.sys
+ServiceBinary = %13%\com_tool.sys
+AddReg        = ComTool.Service.WdfBinding
 
-[Bus.Wdf]
+[ComTool.Service.WdfBinding]
+HKR,"Parameters\Wdf","KmdfLibraryVersion",0x00000000,"1.25"
+
+[ComTool.Wdf]
 KmdfLibraryVersion = 1.25
+
+[ComTool.PortsClassFilter]
+AddReg = ComTool.PortsClassFilter.AddReg
+
+[ComTool.PortsClassFilter.AddReg]
+HKR,,"UpperFilters",0x00010008,"com-tool"
 
 [Strings]
 ProviderName     = "laolaolulu"
 ManufacturerName = "laolaolulu"
-DiskName         = "com-virtual installation media"
-BusDeviceName    = "com-virtual virtual serial bus"
-BusServiceName   = "com-virtual KMDF virtual serial bus"
+DiskName         = "com-tool installation media"
+BusDeviceName    = "com-tool virtual serial bus"
+BusServiceName   = "com-tool KMDF serial monitor and virtual bus"

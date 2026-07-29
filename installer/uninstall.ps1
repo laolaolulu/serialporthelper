@@ -5,9 +5,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$MonitorService = 'com-monitor'
-$VirtualBusService = 'com-virtual'
-$VirtualPortService = 'com-virtual-port'
+$ToolService = 'com-tool'
+$VirtualService = 'com-virtual'
+$LegacyMonitorService = 'com-monitor'
+$LegacyVirtualPortService = 'com-virtual-port'
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
 
@@ -50,11 +51,14 @@ function Remove-DriverStorePackages {
 Assert-Administrator
 $RestartRequired = $false
 $HadMonitorState =
-    Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$MonitorService"
+    (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService") -or
+    (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$LegacyMonitorService")
 $HadMonitorState = $HadMonitorState -or [bool](Get-PortsUpperFilters |
     Where-Object {
-        [string]::Equals(
-            $_, $MonitorService, [StringComparison]::OrdinalIgnoreCase)
+        [string]::Equals($_, $ToolService,
+            [StringComparison]::OrdinalIgnoreCase) -or
+        [string]::Equals($_, $LegacyMonitorService,
+            [StringComparison]::OrdinalIgnoreCase)
     })
 
 $Devices = Get-PnpDevice -ErrorAction SilentlyContinue |
@@ -73,15 +77,12 @@ foreach ($Device in $Devices) {
     }
 }
 
-if (Remove-DriverStorePackages -OriginalNames @(
-        'com_virtual_port.inf', 'com_virtual_bus.inf')) {
-    $RestartRequired = $true
-}
-
 $Existing = Get-PortsUpperFilters
 $Remaining = @($Existing | Where-Object {
-        -not [string]::Equals(
-            $_, $MonitorService, [StringComparison]::OrdinalIgnoreCase)
+        -not [string]::Equals($_, $ToolService,
+            [StringComparison]::OrdinalIgnoreCase) -and
+        -not [string]::Equals($_, $LegacyMonitorService,
+            [StringComparison]::OrdinalIgnoreCase)
     })
 if ($Remaining.Count -eq 0) {
     Remove-ItemProperty -Path $PortsClassKey -Name UpperFilters `
@@ -98,8 +99,16 @@ if ($RestartPorts -and $HadMonitorState) {
     $RestartRequired = $true
 }
 
+if (Remove-DriverStorePackages -OriginalNames @(
+        'com_virtual.inf', 'com_tool.inf',
+        'com_monitor.inf', 'com_virtual_port.inf',
+        'com_virtual_bus.inf')) {
+    $RestartRequired = $true
+}
+
 foreach ($Service in @(
-        $VirtualPortService, $VirtualBusService, $MonitorService)) {
+        $VirtualService, $ToolService,
+        $LegacyVirtualPortService, $LegacyMonitorService)) {
     if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Service") {
         & sc.exe stop $Service | Out-Null
         & sc.exe delete $Service | Out-Null
@@ -111,11 +120,7 @@ foreach ($Service in @(
     }
 }
 
-if (Remove-DriverStorePackages -OriginalNames @('com_monitor.inf')) {
-    $RestartRequired = $true
-}
-
-Write-Host 'SerialPort.Helper driver suite was removed.'
+Write-Host 'com-tool driver suite was removed.'
 if ($RestartRequired) {
     if (-not $NonInteractive) {
         $Answer = Read-Host 'Restart Windows now? [y/N]'

@@ -1,9 +1,9 @@
-# SerialPort.Helper unified driver installer
+# com-tool unified driver installer
 
 此目录是可发布的统一 Windows x64 驱动包，包含：
 
-- 根目录下的 `com_monitor.*`：`com-monitor` Ports 类上层过滤驱动；
-- 根目录下的 `com_virtual*`：`com-virtual` 根总线和 `com-virtual-port` 端口驱动；
+- 根目录下的 `com_tool.*`：Ports 类上层过滤器和虚拟串口根总线；
+- 根目录下的 `com_virtual.*`：虚拟串口 Ports 类功能驱动；
 - `include`、`docs`：虚拟串口控制 ABI 和协议；
 - `install.cmd`、`uninstall.cmd`：一次提权完成整套安装或卸载。
 
@@ -15,6 +15,12 @@
 .\install.ps1 -RestartPorts
 .\install.ps1 -ValidateOnly
 .\uninstall.ps1 -RestartPorts
+```
+
+生成不包含 PFX 私钥的发布压缩包：
+
+```powershell
+.\package-release.ps1
 ```
 
 完整安装已存在时安装脚本为幂等操作。发现部分安装或指定 `-ForceReinstall` 时，会先全量

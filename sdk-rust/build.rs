@@ -10,15 +10,12 @@ fn main() {
         "uninstall.ps1",
         "restart-ports.ps1",
         "driver-test.cer",
-        "com_monitor.inf",
-        "com_monitor.sys",
-        "com_monitor.cat",
-        "com_virtual_bus.inf",
+        "com_tool.inf",
+        "com_tool.sys",
+        "com_tool.cat",
+        "com_virtual.inf",
         "com_virtual.sys",
-        "com_virtual_bus.cat",
-        "com_virtual_port.inf",
-        "com_virtual_port.sys",
-        "com_virtual_port.cat",
+        "com_virtual.cat",
     ] {
         let path = PathBuf::from("assets").join(name);
         let metadata = fs::metadata(&path).unwrap_or_else(|_| {

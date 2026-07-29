@@ -16,15 +16,17 @@ $RelativeFiles = @(
     'uninstall.ps1',
     'restart-ports.ps1',
     'driver-test.cer',
-    'com_monitor.inf',
-    'com_monitor.sys',
-    'com_monitor.cat',
-    'com_virtual_bus.inf',
+    'com_tool.inf',
+    'com_tool.sys',
+    'com_tool.cat',
+    'com_virtual.inf',
     'com_virtual.sys',
-    'com_virtual_bus.cat',
-    'com_virtual_port.inf',
-    'com_virtual_port.sys',
-    'com_virtual_port.cat'
+    'com_virtual.cat'
+)
+$ObsoleteFiles = @(
+    'com_monitor.inf', 'com_monitor.sys', 'com_monitor.cat',
+    'com_virtual_bus.inf', 'com_virtual_bus.cat',
+    'com_virtual_port.inf', 'com_virtual_port.sys', 'com_virtual_port.cat'
 )
 
 foreach ($Relative in $RelativeFiles) {
@@ -60,6 +62,10 @@ foreach ($Destination in $Destinations) {
     if (Get-ChildItem -LiteralPath $Destination -Recurse -Filter '*.pfx' `
             -ErrorAction SilentlyContinue) {
         throw "SDK asset directory contains forbidden private-key material: $Destination"
+    }
+    foreach ($Relative in $ObsoleteFiles) {
+        Remove-Item -LiteralPath (Join-Path $Destination $Relative) -Force `
+            -ErrorAction SilentlyContinue
     }
     foreach ($Relative in $RelativeFiles) {
         $Source = Join-Path $PackageRoot $Relative

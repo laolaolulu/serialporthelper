@@ -167,7 +167,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     }
     let status = notify_bus_ready(device);
     if nt_success(status) {
-        println!("[com-virtual-port] COM{port} ready");
+        println!("[com-virtual] COM{port} ready");
     }
     status
 }

@@ -1,13 +1,14 @@
 # SerialPort.Helper drivers
 
-本目录是 SerialPort.Helper 的统一 Rust/KMDF 驱动 workspace，包含三个
+本目录是 SerialPort.Helper 的统一 Rust/KMDF 驱动 workspace，包含两个
 Windows 10 1903+ x64 驱动：
 
-- `com-monitor`：Ports 类全局 Upper Filter，用于监控串口流量；
-- `com-virtual`：根枚举虚拟串口总线、端口管理和数据桥接控制设备；
-- `com-virtual-port`：虚拟串口的 Ports 类功能驱动。
+- `com-tool`：Ports 类全局 Upper Filter、根枚举虚拟串口总线、端口管理和
+  两套 Win32 控制设备；
+- `com-virtual`：虚拟串口的 Ports 类功能驱动。
 
-`com-virtual-abi` 是两个虚拟串口驱动共享的 Rust ABI 库，不生成 `.sys`。
+`com-monitor-core` 和 `com-virtual-abi` 是静态链接到驱动的内部库，不生成
+`.sys`。
 所有驱动使用 KMDF 1.25，`windows-drivers-rs` 固定在提交
 `66223e9310a2fd1e9755c064228f4abd62a8c21f`。
 
@@ -16,14 +17,13 @@ Windows 10 1903+ x64 驱动：
 ```text
 .
 ├── crates
-│   ├── com-monitor
+│   ├── com-monitor             # com-tool 的监控核心
 │   ├── com-virtual-abi
-│   ├── com-virtual-bus
-│   └── com-virtual-port
+│   ├── com-virtual-bus         # 生成 com_tool.sys
+│   └── com-virtual-port        # 生成 com_virtual.sys
 ├── inf
-│   ├── com_monitor.inx
-│   ├── com_virtual_bus.inx
-│   └── com_virtual_port.inx
+│   ├── com_tool.inx
+│   └── com_virtual.inx
 ├── include
 ├── docs
 ├── tests
@@ -55,7 +55,7 @@ cargo make driver-package
 cargo make sign-test
 ```
 
-统一构建会生成三个 `.sys`、验证三个 INF 并生成三个 catalog，输出布局保持为：
+统一构建会生成两个 `.sys`、验证两个 INF 并生成两个 catalog，输出布局保持为：
 
 ```text
 C:\SerialPortHelper\installer
@@ -68,9 +68,8 @@ C:\SerialPortHelper\installer
 `scripts\sign-test.ps1` 直接读取
 `C:\SerialPortHelper\installer\com-monitor-test.pfx`，一次签署：
 
-- `com_monitor.cat`
-- `com_virtual_bus.cat`
-- `com_virtual_port.cat`
+- `com_tool.cat`
+- `com_virtual.cat`
 
 签名不依赖当前用户或本机证书存储。如需生成测试证书，请在管理员
 PowerShell 中运行：

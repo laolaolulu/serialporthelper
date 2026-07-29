@@ -10,8 +10,7 @@ namespace SerialPort.Helper;
 
 public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
 {
-    private const string MonitorService = "com-monitor";
-    private const string VirtualBusService = "com-virtual";
+    private const string ToolService = "com-tool";
     private const string PortsClassKey =
         @"SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}";
     private const string VirtualRootKey =
@@ -83,7 +82,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
                         "Installer exited without producing a complete driver suite.");
             }
 
-            EnsureServiceRunning(MonitorService, options.ServiceStartTimeout);
+            EnsureServiceRunning(ToolService, options.ServiceStartTimeout);
             MonitorClient? monitor = null;
             try
             {
@@ -117,8 +116,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
     }
 
     private static bool IsInstallationComplete() =>
-        ServiceExists(MonitorService) &&
-        ServiceExists(VirtualBusService) &&
+        ServiceExists(ToolService) &&
         IsMonitorFilterRegistered() &&
         VirtualRootExists();
 
@@ -144,7 +142,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
         using var key = Registry.LocalMachine.OpenSubKey(PortsClassKey);
         var filters = key?.GetValue("UpperFilters") as string[];
         return filters?.Contains(
-            MonitorService, StringComparer.OrdinalIgnoreCase) == true;
+            ToolService, StringComparer.OrdinalIgnoreCase) == true;
     }
 
     private static bool IsTestSigningEnabled()
@@ -281,15 +279,12 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
             "uninstall.ps1",
             "restart-ports.ps1",
             "driver-test.cer",
-            "com_monitor.inf",
-            "com_monitor.sys",
-            "com_monitor.cat",
-            "com_virtual_bus.inf",
+            "com_tool.inf",
+            "com_tool.sys",
+            "com_tool.cat",
+            "com_virtual.inf",
             "com_virtual.sys",
-            "com_virtual_bus.cat",
-            "com_virtual_port.inf",
-            "com_virtual_port.sys",
-            "com_virtual_port.cat",
+            "com_virtual.cat",
         ];
         var assembly = typeof(SerialPortHelperSession).Assembly;
         var directory = Path.Combine(

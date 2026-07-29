@@ -1,7 +1,7 @@
 # SerialPort.Helper
 
-Windows 10 1903+ x64、.NET 8 统一串口 SDK，同时封装 `com-monitor` 监控过滤驱动和
-`com-virtual` 动态虚拟串口驱动。
+Windows 10 1903+ x64、.NET 8 统一串口 SDK，同时封装 `com-tool` 监控/虚拟
+总线驱动和 `com-virtual` 虚拟串口功能驱动。
 
 ```csharp
 using SerialPort.Helper;

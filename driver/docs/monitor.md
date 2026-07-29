@@ -1,8 +1,8 @@
 # com-monitor
 
-`com-monitor` 是一个 Rust/KMDF 1.25 编写的 **Ports 类全局 Upper Filter**。它随
-COM 设备即插即用自动附加，但默认监控名单为空，因此未配置的 COM、LPT 和未知
-Ports 设备只做透明异步转发。
+`com-monitor` 是 `com_tool.sys` 暴露的监控接口。`com-tool` 使用 Rust/KMDF
+1.25 编写，并作为 **Ports 类全局 Upper Filter** 随 COM 设备即插即用自动附加。
+默认监控名单为空，因此未配置的 COM、LPT 和未知 Ports 设备只做透明异步转发。
 
 管理员程序通过标准 Win32 API 打开：
 
@@ -36,9 +36,10 @@ PnP 枚举后会自动开始采集，拔出后停止，重插后自动恢复。
 
 ```text
 driver
-├── crates\com-monitor             # Rust 驱动 crate
-├── inf\com_monitor.inx            # x64 primitive KMDF 驱动包
-└── scripts\build.ps1              # 三个驱动的统一构建与打包入口
+├── crates\com-monitor             # com-tool 静态监控核心
+├── crates\com-virtual-bus         # 生成 com_tool.sys
+├── inf\com_tool.inx               # 合并后的 x64 KMDF 驱动包
+└── scripts\build.ps1              # 两个驱动的统一构建与打包入口
 ```
 
 ## 构建
@@ -47,7 +48,7 @@ driver
 依赖固定在 `windows-drivers-rs` 提交
 `66223e9310a2fd1e9755c064228f4abd62a8c21f`。
 
-在统一 `driver` workspace 中检查/构建三个驱动：
+在统一 `driver` workspace 中检查/构建两个驱动：
 
 ```powershell
 rustup target add x86_64-pc-windows-msvc
@@ -63,8 +64,8 @@ cargo install --locked cargo-make --no-default-features --features tls-native
 cargo make default
 ```
 
-`cargo make` 会调用统一的 `scripts\build.ps1`，构建三个驱动、Stamp 三个 INF，
-运行 InfVerif/Inf2Cat，并把 monitor 包生成到：
+`cargo make` 会调用统一的 `scripts\build.ps1`，构建两个驱动、Stamp 两个 INF，
+运行 InfVerif/Inf2Cat，并把统一驱动包生成到：
 
 ```text
 ..\installer
@@ -79,7 +80,7 @@ Inf2Cat 生成的 catalog 默认没有签名。安装前必须使用受目标机
 cargo make sign-test
 ```
 
-`sign-test` 会先重新构建全部驱动包，再使用 WDK SignTool 对三个 catalog 做
+`sign-test` 会先重新构建全部驱动包，再使用 WDK SignTool 对两个 catalog 做
 SHA-256 签名。签名过程直接读取 PFX，不依赖当前用户或本机证书存储。目标测试机
 仍须信任对应的公开证书。
 
@@ -105,11 +106,11 @@ cargo make sign-test
 C:\SerialPortHelper\installer\install.ps1
 ```
 
-该入口会把 `com-monitor`、`com-virtual` 和 `com-virtual-port` 作为一个整体安装。
-它先通过 INF 安装 monitor KMDF 内核服务，再使用
+该入口会把 `com-tool` 和 `com-virtual` 两个驱动包作为一个整体安装。
+它先安装虚拟端口包并创建使用 `com-tool` 的虚拟根总线，再使用
 `SetupDiOpenClassRegKey + SetupInstallFromInfSection(SPINST_REGISTRY)`，以 Ports
 class key 作为 `RelativeKeyRoot` 应用 INF 中的 `HKR UpperFilters` AddReg 段。
-`FLG_ADDREG_APPEND` 不会覆盖现有过滤器；随后预安装虚拟端口驱动并创建虚拟根总线。
+`FLG_ADDREG_APPEND` 不会覆盖现有过滤器。
 最后需要重启 Windows；如果
 当前所有串口都允许暂时断开，也可显式执行：
 
@@ -135,8 +136,8 @@ C:\SerialPortHelper\installer\uninstall.ps1 -RestartPorts
 卸载再安装。任何安装步骤失败都会触发整套清理。
 
 安装器还会根据本机 `Wdf01000` runtime 补齐
-`Services\com-monitor\Parameters\Wdf`。这是为兼容部分不会为 primitive driver
-落实 `.Wdf` companion section 的 Windows 安装路径。
+`Services\com-tool\Parameters\Wdf`，确保合并后的总线/过滤器服务使用 KMDF
+1.25。
 
 安装开始前还会查询当前启动的 Code Integrity 状态。如果尚未处于 Test Signing，
 脚本会询问是否执行 `bcdedit /set testsigning on` 并重启；确认后不会继续做半套

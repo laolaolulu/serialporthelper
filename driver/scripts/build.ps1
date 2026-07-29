@@ -80,18 +80,23 @@ try {
     $InstallerRoot = Join-Path (Split-Path -Parent $ProjectRoot) 'installer'
     New-Item -ItemType Directory -Force -Path $InstallerRoot | Out-Null
 
-    Copy-Item -Force (Join-Path $BuildDirectory 'com_monitor.dll') `
-        (Join-Path $InstallerRoot 'com_monitor.sys')
+    $ObsoletePackageFiles = @(
+        'com_monitor.cat', 'com_monitor.inf', 'com_monitor.sys',
+        'com_virtual_bus.cat', 'com_virtual_bus.inf',
+        'com_virtual_port.cat', 'com_virtual_port.inf', 'com_virtual_port.sys'
+    )
+    foreach ($Name in $ObsoletePackageFiles) {
+        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $InstallerRoot $Name)
+    }
+
+    Copy-Item -Force (Join-Path $BuildDirectory 'com_tool.dll') `
+        (Join-Path $InstallerRoot 'com_tool.sys')
     Copy-Item -Force (Join-Path $BuildDirectory 'com_virtual.dll') `
         (Join-Path $InstallerRoot 'com_virtual.sys')
-    Copy-Item -Force (Join-Path $BuildDirectory 'com_virtual_port.dll') `
-        (Join-Path $InstallerRoot 'com_virtual_port.sys')
-    Copy-Item -Force (Join-Path $ProjectRoot 'inf\com_monitor.inx') `
-        (Join-Path $InstallerRoot 'com_monitor.inf')
-    Copy-Item -Force (Join-Path $ProjectRoot 'inf\com_virtual_bus.inx') `
-        (Join-Path $InstallerRoot 'com_virtual_bus.inf')
-    Copy-Item -Force (Join-Path $ProjectRoot 'inf\com_virtual_port.inx') `
-        (Join-Path $InstallerRoot 'com_virtual_port.inf')
+    Copy-Item -Force (Join-Path $ProjectRoot 'inf\com_tool.inx') `
+        (Join-Path $InstallerRoot 'com_tool.inf')
+    Copy-Item -Force (Join-Path $ProjectRoot 'inf\com_virtual.inx') `
+        (Join-Path $InstallerRoot 'com_virtual.inf')
 
     $PackageInclude = Join-Path $InstallerRoot 'include'
     $PackageDocs = Join-Path $InstallerRoot 'docs'
@@ -100,9 +105,8 @@ try {
     Copy-Item -Force (Join-Path $ProjectRoot 'docs\protocol.md') $PackageDocs
 
     $InfNames = @(
-        'com_monitor.inf'
-        'com_virtual_bus.inf'
-        'com_virtual_port.inf'
+        'com_tool.inf'
+        'com_virtual.inf'
     )
 
     $KitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'

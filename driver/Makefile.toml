@@ -8,7 +8,7 @@ command = "cargo"
 args = ["fmt", "--all"]
 
 [tasks.driver-check]
-description = "Checks all three x64 KMDF drivers."
+description = "Checks both x64 KMDF drivers and their shared core crates."
 command = "powershell.exe"
 args = [
     "-NoProfile",
@@ -22,7 +22,7 @@ args = [
 ]
 
 [tasks.driver-package]
-description = "Builds, stamps, verifies, and catalogs all three x64 drivers."
+description = "Builds, stamps, verifies, and catalogs both x64 drivers."
 command = "powershell.exe"
 args = [
     "-NoProfile",
@@ -33,7 +33,7 @@ args = [
 ]
 
 [tasks.sign-test]
-description = "Signs all three catalogs using installer/com-monitor-test.pfx."
+description = "Signs both catalogs using installer/com-monitor-test.pfx."
 dependencies = ["driver-package"]
 command = "powershell.exe"
 args = [
@@ -46,5 +46,5 @@ args = [
 
 [tasks.default]
 clear = true
-description = "Formats, checks, and packages all three x64 drivers."
+description = "Formats, checks, and packages both x64 drivers."
 dependencies = ["format", "driver-check", "driver-package"]
