@@ -84,11 +84,13 @@ jobs:
 
       - name: Prepare SDK driver assets
         run: |
+          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
           & .\installer\prepare-sdk-assets.ps1 `
               -RepositoryRoot $env:GITHUB_WORKSPACE
 
       - name: Build safe installer archive
         run: |
+          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
           & .\installer\package-release.ps1 `
               -RepositoryRoot $env:GITHUB_WORKSPACE `
               -OutputPath $env:RELEASE_ARCHIVE
