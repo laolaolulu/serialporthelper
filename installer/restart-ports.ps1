@@ -1,8 +1,12 @@
-﻿[CmdletBinding()]
+﻿# 脚本职责：执行 installer\restart-ports.ps1 对应的驱动构建、安装、卸载或设备维护流程。
+
+[CmdletBinding()]
 param()
 
+# 变量 $ErrorActionPreference：保存当前处理步骤所需的中间值。
 $ErrorActionPreference = 'Stop'
 
+# 函数 Set-ChineseConsoleFont：更新对应配置或运行状态。
 function Set-ChineseConsoleFont {
     if ([Console]::IsOutputRedirected) {
         return
@@ -78,8 +82,11 @@ namespace SerialPortHelperPortRefresh
     [void][SerialPortHelperPortRefresh.ConsoleFont]::TrySetChineseFont()
 }
 
+# 函数 Assert-Administrator：检查输入或当前状态是否满足约束。
 function Assert-Administrator {
+    # 变量 $Identity：保存当前处理步骤所需的中间值。
     $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    # 变量 $Principal：保存当前处理步骤所需的中间值。
     $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
     if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Run this script from an elevated PowerShell window. (请在管理员 PowerShell 窗口中运行此脚本。)'
@@ -90,10 +97,12 @@ Set-ChineseConsoleFont
 Assert-Administrator
 
 try {
+    # 变量 $Devices：保存当前处理步骤所需的中间值。
     $Devices = @(Get-PnpDevice -Class Ports -PresentOnly -ErrorAction Stop |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_.InstanceId) })
 } catch {
     if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') {
+        # 变量 $Devices：保存当前处理步骤所需的中间值。
         $Devices = @()
     } else {
         throw
@@ -105,13 +114,18 @@ if ($Devices.Count -eq 0) {
     return
 }
 
+# 变量 $Failures：保存当前处理步骤所需的中间值。
 $Failures = @()
+# 变量 $PendingReboot：保存当前处理步骤所需的中间值。
 $PendingReboot = @()
 foreach ($Device in $Devices) {
     Write-Host "Restarting $($Device.InstanceId) ($($Device.FriendlyName))... (正在重启该端口设备...)"
+    # 变量 $Output：保存当前处理的二进制数据或缓冲区。
     $Output = & pnputil.exe /restart-device $Device.InstanceId 2>&1
     $Output | ForEach-Object { Write-Host $_ }
+    # 变量 $ExitCode：保存操作返回的状态码或结果。
     $ExitCode = $LASTEXITCODE
+    # 变量 $OutputText：保存名称、路径或文本配置值。
     $OutputText = ($Output | Out-String)
     if ($OutputText -match 'System reboot is needed|pending system reboot') {
         $PendingReboot += $Device.InstanceId

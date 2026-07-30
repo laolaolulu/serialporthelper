@@ -1,3 +1,5 @@
+//! 模块职责：封装多个 KMDF 驱动共用的请求缓冲区、对象上下文和自旋锁操作。
+
 #![no_std]
 
 use core::cell::UnsafeCell;
@@ -18,11 +20,14 @@ pub mod __private {
     pub use paste::paste;
 }
 
+// 常量或全局状态 EXECUTION_LEVEL_INHERIT：保存当前处理步骤所需的中间值。
 const EXECUTION_LEVEL_INHERIT: i32 = 1;
+// 常量或全局状态 SYNCHRONIZATION_SCOPE_INHERIT：保存当前处理步骤所需的中间值。
 const SYNCHRONIZATION_SCOPE_INHERIT: i32 = 1;
 
 #[repr(C)]
 #[derive(Copy, Clone)]
+// 结构体 ContextTypeInfo：集中表达该模块中的相关数据和行为。
 pub struct ContextTypeInfo {
     pub size: ULONG,
     pub context_name: *const c_char,
@@ -36,6 +41,7 @@ pub struct ContextTypeInfo {
 unsafe impl Sync for ContextTypeInfo {}
 
 impl ContextTypeInfo {
+    // 常量或全局状态 fn：保存当前处理步骤所需的中间值。
     pub const fn new(
         context_name: *const c_char,
         context_size: usize,
@@ -52,13 +58,16 @@ impl ContextTypeInfo {
 }
 
 #[repr(transparent)]
+// 结构体 TypeInfo：集中表达该模块中的相关数据和行为。
 pub struct TypeInfo(ContextTypeInfo);
 
 impl TypeInfo {
+    // 常量或全局状态 fn：保存当前处理步骤所需的中间值。
     pub const fn new(inner: ContextTypeInfo) -> Self {
         Self(inner)
     }
 
+    // 常量或全局状态 fn：保存当前处理步骤所需的中间值。
     pub const fn unique_type(&self) -> PCWDF_OBJECT_CONTEXT_TYPE_INFO {
         self.0.unique_type
     }
@@ -66,6 +75,7 @@ impl TypeInfo {
 
 #[repr(C)]
 #[derive(Copy, Clone)]
+// 结构体 ObjectAttributes：集中表达该模块中的相关数据和行为。
 pub struct ObjectAttributes {
     pub size: ULONG,
     pub evt_cleanup_callback: PFN_WDF_OBJECT_CONTEXT_CLEANUP,
@@ -78,6 +88,7 @@ pub struct ObjectAttributes {
 }
 
 impl ObjectAttributes {
+    // 常量或全局状态 fn：保存当前处理步骤所需的中间值。
     pub const fn new(context_type_info: PCWDF_OBJECT_CONTEXT_TYPE_INFO) -> Self {
         Self {
             size: size_of::<Self>() as ULONG,
@@ -91,6 +102,7 @@ impl ObjectAttributes {
         }
     }
 
+    // 函数 as_wdf：封装对应处理步骤，并集中管理其状态与错误边界。
     pub fn as_wdf(&mut self) -> wdk_sys::PWDF_OBJECT_ATTRIBUTES {
         (self as *mut Self).cast::<c_void>().cast()
     }
@@ -111,6 +123,7 @@ macro_rules! declare_context_type_with_name {
     ($context_type:ident, $getter:ident) => {
         $crate::__private::paste! {
             #[unsafe(link_section = ".data")]
+            // 宏生成类型信息：保存指定 WDF 上下文的名称、大小和唯一类型地址。
             pub static [<WDF_ $context_type:snake:upper _TYPE_INFO>]: $crate::TypeInfo =
                 $crate::TypeInfo::new($crate::ContextTypeInfo::new(
                     concat!(stringify!($context_type), '\0').as_bytes().as_ptr().cast(),
@@ -122,6 +135,7 @@ macro_rules! declare_context_type_with_name {
             ///
             /// # Safety
             /// `handle` must be a live object created with this exact context type.
+            // 宏生成函数 $getter：从有效 WDF 对象句柄取得指定类型的上下文指针。
             pub unsafe fn $getter(handle: wdk_sys::WDFOBJECT) -> *mut $context_type {
                 // SAFETY: The caller guarantees the handle and context type contract.
                 unsafe {
@@ -150,18 +164,23 @@ macro_rules! declare_context_type {
 }
 
 #[derive(Clone, Copy)]
+// 结构体 Request：集中表达该模块中的相关数据和行为。
 pub struct Request(WDFREQUEST);
 
 impl Request {
     /// # Safety
     /// `request` must remain live for every operation performed through this value.
+    // 常量或全局状态 unsafe：保存当前处理步骤所需的中间值。
     pub const unsafe fn from_raw(request: WDFREQUEST) -> Self {
         Self(request)
     }
 
+    // 函数 input：封装对应处理步骤，并集中管理其状态与错误边界。
     pub fn input<T: Copy>(self) -> Result<T, NTSTATUS> {
+        // 局部变量 input：保存当前处理的二进制数据或缓冲区。
         let mut input: PVOID = null_mut();
         // SAFETY: WDF validates that the request owns a readable buffer of this size.
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe {
             call_unsafe_wdf_function_binding!(
                 WdfRequestRetrieveInputBuffer,
@@ -178,9 +197,12 @@ impl Request {
         Ok(unsafe { input.cast::<T>().read_unaligned() })
     }
 
+    // 函数 write：编码或写入目标数据结构。
     pub fn write<T: Copy>(self, value: T) -> Result<usize, NTSTATUS> {
+        // 局部变量 output：保存当前处理的二进制数据或缓冲区。
         let mut output: PVOID = null_mut();
         // SAFETY: WDF validates that the request owns a writable buffer of this size.
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe {
             call_unsafe_wdf_function_binding!(
                 WdfRequestRetrieveOutputBuffer,
@@ -198,9 +220,12 @@ impl Request {
         Ok(size_of::<T>())
     }
 
+    // 函数 output：封装对应处理步骤，并集中管理其状态与错误边界。
     pub fn output(self, minimum: usize) -> Result<*mut u8, NTSTATUS> {
+        // 局部变量 output：保存当前处理的二进制数据或缓冲区。
         let mut output: PVOID = null_mut();
         // SAFETY: WDF validates the output buffer and returns its framework-owned address.
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe {
             call_unsafe_wdf_function_binding!(
                 WdfRequestRetrieveOutputBuffer,
@@ -213,7 +238,9 @@ impl Request {
         nt_success(status).then_some(output.cast()).ok_or(status)
     }
 
+    // 函数 complete：完成挂起操作并回传状态和结果长度。
     pub fn complete(self, result: Result<usize, NTSTATUS>) {
+        // 局部变量 status、information：分别保存本次解构得到的关联结果。
         let (status, information) = match result {
             Ok(information) => (STATUS_SUCCESS, information),
             Err(status) => (status, 0),
@@ -230,6 +257,7 @@ impl Request {
     }
 }
 
+// 结构体 SpinLockGuard：集中表达该模块中的相关数据和行为。
 pub struct SpinLockGuard<'a, T> {
     lock: WDFSPINLOCK,
     value: *mut T,
@@ -240,6 +268,7 @@ impl<'a, T> SpinLockGuard<'a, T> {
     /// # Safety
     /// `lock` must protect `value`, both must be live, and the current thread must
     /// not already hold the lock.
+    // 函数 acquire：获取资源所有权并防止并发冲突。
     pub unsafe fn acquire(lock: WDFSPINLOCK, value: &'a UnsafeCell<T>) -> Self {
         // SAFETY: The caller supplies a live, non-recursively acquired WDF spin lock.
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, lock) };
@@ -252,8 +281,10 @@ impl<'a, T> SpinLockGuard<'a, T> {
 }
 
 impl<T> core::ops::Deref for SpinLockGuard<'_, T> {
+    // 类型别名 Target：集中表达该模块中的相关数据和行为。
     type Target = T;
 
+    // 函数 deref：封装对应处理步骤，并集中管理其状态与错误边界。
     fn deref(&self) -> &Self::Target {
         // SAFETY: The guard holds the lock protecting this value.
         unsafe { &*self.value }
@@ -261,6 +292,7 @@ impl<T> core::ops::Deref for SpinLockGuard<'_, T> {
 }
 
 impl<T> core::ops::DerefMut for SpinLockGuard<'_, T> {
+    // 函数 deref_mut：封装对应处理步骤，并集中管理其状态与错误边界。
     fn deref_mut(&mut self) -> &mut Self::Target {
         // SAFETY: The guard exclusively holds the lock protecting this value.
         unsafe { &mut *self.value }
@@ -268,6 +300,7 @@ impl<T> core::ops::DerefMut for SpinLockGuard<'_, T> {
 }
 
 impl<T> Drop for SpinLockGuard<'_, T> {
+    // 函数 drop：释放持有的句柄、内存或同步资源。
     fn drop(&mut self) {
         // SAFETY: The guard owns the matching acquisition.
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockRelease, self.lock) };

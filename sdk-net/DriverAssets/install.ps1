@@ -1,4 +1,6 @@
-﻿[CmdletBinding()]
+﻿# 脚本职责：执行 sdk-net\DriverAssets\install.ps1 对应的驱动构建、安装、卸载或设备维护流程。
+
+[CmdletBinding()]
 param(
     [string]$PackageDirectory = '',
     [switch]$RestartPorts,
@@ -8,19 +10,28 @@ param(
     [switch]$WaitForExit
 )
 
+# 变量 $ErrorActionPreference：保存当前处理步骤所需的中间值。
 $ErrorActionPreference = 'Stop'
+# 变量 $ScriptDirectory：保存当前处理步骤所需的中间值。
 $ScriptDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
+    # 变量 $PackageDirectory：保存当前处理步骤所需的中间值。
     $PackageDirectory = $ScriptDirectory
 }
 
+# 变量 $ToolService：保存对应的系统资源或同步对象句柄。
 $ToolService = 'com-tool'
+# 变量 $VirtualService：保存对应的系统资源或同步对象句柄。
 $VirtualService = 'com-virtual'
+# 变量 $LegacyMonitorService：保存对应的系统资源或同步对象句柄。
 $LegacyMonitorService = 'com-monitor'
+# 变量 $LegacyVirtualPortService：保存对应的系统资源或同步对象句柄。
 $LegacyVirtualPortService = 'com-virtual-port'
+# 变量 $PortsClassKey：保存名称、路径或文本配置值。
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
 
+# 函数 Set-ChineseConsoleFont：更新对应配置或运行状态。
 function Set-ChineseConsoleFont {
     if ([Console]::IsOutputRedirected) {
         return
@@ -96,12 +107,14 @@ namespace SerialPortHelperInstaller
     [void][SerialPortHelperInstaller.ConsoleFont]::TrySetChineseFont()
 }
 
+# 函数 Wait-ForInstallerExit：等待并确保目标状态已经就绪。
 function Wait-ForInstallerExit {
     if ($WaitForExit -and -not $NonInteractive) {
         [void](Read-Host 'Press Enter to close this window. (按 Enter 键关闭此窗口。)')
     }
 }
 
+# 函数 Complete-Installer：完成挂起操作并回传状态和结果长度。
 function Complete-Installer {
     param([Parameter(Mandatory = $true)][int]$ExitCode)
 
@@ -109,15 +122,20 @@ function Complete-Installer {
     exit $ExitCode
 }
 
+# 函数 Test-Administrator：检查输入或当前状态是否满足约束。
 function Test-Administrator {
+    # 变量 $Identity：保存当前处理步骤所需的中间值。
     $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    # 变量 $Principal：保存当前处理步骤所需的中间值。
     $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
     return $Principal.IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# 函数 Invoke-ElevatedSelf：封装对应处理步骤，并集中管理其状态与错误边界。
 function Invoke-ElevatedSelf {
     Write-Host 'Requesting administrator privileges... (正在请求管理员权限...)'
+    # 变量 $Arguments：保存当前处理步骤所需的中间值。
     $Arguments = @(
         '-NoLogo',
         '-NoProfile',
@@ -134,6 +152,7 @@ function Invoke-ElevatedSelf {
     }
 
     try {
+        # 变量 $Process：保存当前处理步骤所需的中间值。
         $Process = Start-Process -FilePath 'powershell.exe' `
             -Verb RunAs -ArgumentList $Arguments -Wait -PassThru
         exit $Process.ExitCode
@@ -144,6 +163,7 @@ function Invoke-ElevatedSelf {
     }
 }
 
+# 函数 Test-CurrentBootTestSigning：检查输入或当前状态是否满足约束。
 function Test-CurrentBootTestSigning {
     if (-not ('SerialPortHelperInstaller.CodeIntegrity' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -188,15 +208,19 @@ namespace SerialPortHelperInstaller
     return [SerialPortHelperInstaller.CodeIntegrity]::IsTestSigningEnabled()
 }
 
+# 函数 Get-PortsUpperFilters：查询并返回对应状态或标识值。
 function Get-PortsUpperFilters {
     return @((Get-ItemProperty -Path $PortsClassKey -Name UpperFilters `
         -ErrorAction SilentlyContinue).UpperFilters) |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 }
 
+# 函数 Test-MonitorComplete：检查输入或当前状态是否满足约束。
 function Test-MonitorComplete {
+    # 变量 $ServiceExists：保存当前处理步骤所需的中间值。
     $ServiceExists = [bool](Get-CimInstance Win32_SystemDriver `
         -Filter "Name='$ToolService'" -ErrorAction SilentlyContinue)
+    # 变量 $FilterExists：保存当前处理步骤所需的中间值。
     $FilterExists = Get-PortsUpperFilters |
         Where-Object {
             [string]::Equals(
@@ -205,9 +229,12 @@ function Test-MonitorComplete {
     return $ServiceExists -and [bool]$FilterExists
 }
 
+# 函数 Test-VirtualComplete：检查输入或当前状态是否满足约束。
 function Test-VirtualComplete {
+    # 变量 $BusService：保存对应的系统资源或同步对象句柄。
     $BusService = [bool](Get-CimInstance Win32_SystemDriver `
         -Filter "Name='$ToolService'" -ErrorAction SilentlyContinue)
+    # 变量 $RootDevice：保存对应的系统资源或同步对象句柄。
     $RootDevice = Get-PnpDevice -ErrorAction SilentlyContinue |
         Where-Object {
             ($_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
@@ -216,6 +243,7 @@ function Test-VirtualComplete {
             $_.Status -eq 'OK'
         } |
         Select-Object -First 1
+    # 变量 $PortPackage：保存当前处理步骤所需的中间值。
     $PortPackage = Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
         Where-Object {
             [IO.Path]::GetFileName($_.OriginalFileName) -eq
@@ -227,6 +255,7 @@ function Test-VirtualComplete {
     return $BusService -and [bool]$RootDevice -and [bool]$PortPackage
 }
 
+# 函数 Test-AnySuiteState：检查输入或当前状态是否满足约束。
 function Test-AnySuiteState {
     if ((Test-MonitorComplete) -or (Test-VirtualComplete)) {
         return $true
@@ -262,6 +291,7 @@ function Test-AnySuiteState {
         } | Select-Object -First 1)
 }
 
+# 函数 Register-ToolFilter：添加并登记指定对象。
 function Register-ToolFilter {
     param([Parameter(Mandatory = $true)][string]$InfPath)
 
@@ -347,15 +377,19 @@ namespace SerialPortHelperInstaller
     [SerialPortHelperInstaller.DriverSetup]::RegisterPortsFilter($InfPath)
 }
 
+# 函数 Set-KmdfServiceBinding：更新对应配置或运行状态。
 function Set-KmdfServiceBinding {
+    # 变量 $RuntimePath：保存名称、路径或文本配置值。
     $RuntimePath =
         'HKLM:\SYSTEM\CurrentControlSet\Services\Wdf01000\Parameters'
+    # 变量 $Runtime：保存超时或时间边界。
     $Runtime = Get-ItemProperty -Path $RuntimePath -ErrorAction Stop
     if ($null -eq $Runtime.MajorVersion -or
         $null -eq $Runtime.MinorVersion) {
         throw 'The installed KMDF runtime version could not be determined. (无法确定已安装的 KMDF 运行时版本。)'
     }
 
+    # 变量 $BindingPath：保存名称、路径或文本配置值。
     $BindingPath =
         "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService\Parameters\Wdf"
     New-Item -Path $BindingPath -Force | Out-Null
@@ -369,6 +403,7 @@ function Set-KmdfServiceBinding {
         -Force | Out-Null
 }
 
+# 函数 Add-VirtualRootDevice：添加并登记指定对象。
 function Add-VirtualRootDevice {
     if (-not ('SerialPortHelperInstaller.VirtualSetup' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -477,7 +512,9 @@ namespace SerialPortHelperInstaller
     return [SerialPortHelperInstaller.VirtualSetup]::Create()
 }
 
+# 函数 Invoke-FullUninstall：封装对应处理步骤，并集中管理其状态与错误边界。
 function Invoke-FullUninstall {
+    # 变量 $Arguments：保存当前处理步骤所需的中间值。
     $Arguments = @(
         '-NoLogo', '-NoProfile', '-NonInteractive',
         '-ExecutionPolicy', 'Bypass',
@@ -489,6 +526,7 @@ function Invoke-FullUninstall {
 }
 
 trap {
+    # 变量 $ErrorActionPreference：保存当前处理步骤所需的中间值。
     $ErrorActionPreference = 'Continue'
     Write-Host "Installation failed: $($_.Exception.Message) (安装失败。)" `
         -ForegroundColor Red
@@ -497,14 +535,20 @@ trap {
 }
 
 Set-ChineseConsoleFont
+# 变量 $PackageDirectory：保存当前处理步骤所需的中间值。
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
+# 变量 $CertificatePath：保存名称、路径或文本配置值。
 $CertificatePath = Join-Path $PackageDirectory 'WDRLocalTestCert.cer'
+# 变量 $ToolInf：保存当前处理步骤所需的中间值。
 $ToolInf = Join-Path $PackageDirectory 'com_tool.inf'
+# 变量 $VirtualInf：保存当前处理步骤所需的中间值。
 $VirtualInf = Join-Path $PackageDirectory 'com_virtual.inf'
+# 变量 $Catalogs：保存当前处理步骤所需的中间值。
 $Catalogs = @(
     (Join-Path $PackageDirectory 'com_tool.cat'),
     (Join-Path $PackageDirectory 'com_virtual.cat')
 )
+# 变量 $RequiredFiles：保存当前处理步骤所需的中间值。
 $RequiredFiles = @(
     $ToolInf,
     (Join-Path $PackageDirectory 'com_tool.sys'),
@@ -518,6 +562,7 @@ foreach ($Path in $RequiredFiles) {
     }
 }
 
+# 变量 $Signatures：保存当前处理步骤所需的中间值。
 $Signatures = @($Catalogs | ForEach-Object {
         Get-AuthenticodeSignature -LiteralPath $_
     })
@@ -525,11 +570,13 @@ if ($Signatures.Count -ne 2 -or
     ($Signatures | Where-Object { -not $_.SignerCertificate })) {
     throw 'Every driver catalog must have an Authenticode signer. (每个驱动目录文件都必须具有 Authenticode 签名。)'
 }
+# 变量 $SignerThumbprints：保存当前处理步骤所需的中间值。
 $SignerThumbprints =
     @($Signatures.SignerCertificate.Thumbprint | Sort-Object -Unique)
 if ($SignerThumbprints.Count -ne 1) {
     throw 'All driver catalogs must be signed by the same certificate. (所有驱动目录文件必须由同一个证书签名。)'
 }
+# 变量 $Certificate：保存当前处理步骤所需的中间值。
 $Certificate =
     [Security.Cryptography.X509Certificates.X509Certificate2]::new(
         $CertificatePath)
@@ -559,6 +606,7 @@ if ($Signatures | Where-Object Status -ne 'Valid') {
                 -CertStoreLocation $Store | Out-Null
         }
     }
+    # 变量 $Signatures：保存当前处理步骤所需的中间值。
     $Signatures = @($Catalogs | ForEach-Object {
             Get-AuthenticodeSignature -LiteralPath $_
         })
@@ -567,6 +615,7 @@ if ($Signatures | Where-Object Status -ne 'Valid') {
     }
 }
 
+# 变量 $SuiteComplete：保存当前处理步骤所需的中间值。
 $SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
 if ($SuiteComplete -and -not $ForceReinstall) {
     Write-Host 'The complete com-tool driver suite is already installed. (完整的 com-tool 驱动套件已经安装。)'
@@ -578,6 +627,7 @@ if (-not (Test-CurrentBootTestSigning)) {
         throw 'TEST_SIGNING_REQUIRED: Windows is not booted in Test Signing mode. (Windows 当前未以测试签名模式启动。)'
     }
     Write-Warning 'Windows is not currently booted in Test Signing mode. (Windows 当前未以测试签名模式启动。)'
+    # 变量 $Answer：保存当前处理步骤所需的中间值。
     $Answer = Read-Host 'Enable Test Signing and restart Windows now? [y/N] (是否启用测试签名并立即重启 Windows？[y/N])'
     if ($Answer -notmatch '^(?i:y|yes)$') {
         throw 'Installation cancelled because Test Signing is disabled. (测试签名已禁用，安装已取消。)'
@@ -592,6 +642,7 @@ if (-not (Test-CurrentBootTestSigning)) {
 
 if ((Test-AnySuiteState) -or $ForceReinstall) {
     Write-Warning 'Removing the existing driver suite before reinstallation. (重新安装前正在删除现有驱动套件。)'
+    # 变量 $UninstallExit：保存当前处理步骤所需的中间值。
     $UninstallExit = Invoke-FullUninstall
     if ($UninstallExit -ne 0) {
         if ($UninstallExit -eq 3010) {
@@ -602,6 +653,7 @@ if ((Test-AnySuiteState) -or $ForceReinstall) {
     }
 }
 
+# 变量 $RebootRequired：记录对应条件或生命周期状态。
 $RebootRequired = $false
 try {
     Write-Host 'Staging the com-virtual port package... (正在暂存 com-virtual 端口驱动包...)'
@@ -618,6 +670,7 @@ try {
 
     Write-Host 'Installing com-tool and creating ROOT\COMVIRTUAL_BUS... (正在安装 com-tool 并创建虚拟串口根总线...)'
     if (Add-VirtualRootDevice) {
+        # 变量 $RebootRequired：记录对应条件或生命周期状态。
         $RebootRequired = $true
     }
     & pnputil.exe /add-driver $ToolInf /install
@@ -634,13 +687,16 @@ try {
     }
 }
 catch {
+    # 变量 $OriginalError：保存操作返回的状态码或结果。
     $OriginalError = $_
     Write-Warning (
         'Installation failed before rollback: ' +
         $OriginalError.Exception.Message +
         ' (安装在回滚前失败。)')
     Write-Warning 'Installation failed. Removing the entire driver suite... (安装失败，正在删除整个驱动套件...)'
+    # 变量 $RollbackExit：保存当前处理步骤所需的中间值。
     $RollbackExit = Invoke-FullUninstall
+    # 变量 $RollbackText：保存名称、路径或文本配置值。
     $RollbackText = if ($RollbackExit -eq 0) {
         'Full rollback completed.'
     } elseif ($RollbackExit -eq 3010) {
@@ -655,6 +711,7 @@ if ($RestartPorts) {
     Write-Warning 'Restarting all Ports-class devices; serial connections will be interrupted. (正在重启所有端口类设备，串口连接将暂时中断。)'
     & (Join-Path $ScriptDirectory 'restart-ports.ps1')
 } else {
+    # 变量 $RebootRequired：记录对应条件或生命周期状态。
     $RebootRequired = $true
 }
 

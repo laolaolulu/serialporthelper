@@ -1,4 +1,4 @@
-//! 保存普通串口应用写出的数据，供 com-virtual 控制通道按帧读取。
+//! 模块职责：实现从虚拟串口驱动流向用户态数据通道的出站帧环形缓冲区。
 
 use core::cell::UnsafeCell;
 use core::cmp::min;
@@ -18,13 +18,17 @@ use wdk_sys::{
 };
 
 /// 单个环形槽位的固定容量，包含帧头、最大载荷和 8 字节对齐填充。
+// 常量或全局状态 SLOT_SIZE：保存长度、数量或容量限制。
 const SLOT_SIZE: usize = align8(size_of::<FrameHeader>() + MAX_FRAME_PAYLOAD);
 /// 预分配非分页环形缓冲区的总字节数。
+// 常量或全局状态 RING_SIZE：保存长度、数量或容量限制。
 const RING_SIZE: usize = OUTBOUND_SLOT_COUNT * SLOT_SIZE;
 /// 标识环形缓冲区非分页内存的四字符池标签。
+// 常量或全局状态 RING_TAG：保存当前处理步骤所需的中间值。
 const RING_TAG: ULONG = u32::from_be_bytes(*b"trvC");
 
 /// 由自旋锁保护的发送环形队列状态。
+// 结构体 RingState：集中表达该模块中的相关数据和行为。
 struct RingState {
     /// 拥有缓冲区生命周期的 WDF 内存对象。
     memory: WDFMEMORY,
@@ -43,12 +47,14 @@ struct RingState {
 }
 
 /// 可由多个 KMDF 回调共享的固定容量发送环。
+// 结构体 OutboundRing：集中表达该模块中的相关数据和行为。
 pub struct OutboundRing(UnsafeCell<RingState>);
 // SAFETY：所有共享字段和缓冲区内容都在内部自旋锁下访问。
 unsafe impl Sync for OutboundRing {}
 
 impl OutboundRing {
     /// 构造尚未分配内存和自旋锁的静态初始状态。
+    // 常量或全局状态 fn：保存当前处理步骤所需的中间值。
     pub const fn uninitialized() -> Self {
         Self(UnsafeCell::new(RingState {
             memory: null_mut(),
@@ -62,9 +68,13 @@ impl OutboundRing {
     }
 
     /// 分配非分页槽位内存并创建保护队列的自旋锁。
+    // 函数 initialize：初始化所需资源和运行状态。
     pub unsafe fn initialize(&self) -> NTSTATUS {
+        // 局部变量 memory：保存当前处理步骤所需的中间值。
         let mut memory: WDFMEMORY = null_mut();
+        // 局部变量 buffer：保存当前处理的二进制数据或缓冲区。
         let mut buffer: PVOID = null_mut();
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe {
             call_unsafe_wdf_function_binding!(
                 WdfMemoryCreate,
@@ -79,7 +89,9 @@ impl OutboundRing {
         if !nt_success(status) {
             return status;
         }
+        // 局部变量 lock：保存对应的系统资源或同步对象句柄。
         let mut lock: WDFSPINLOCK = null_mut();
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe {
             call_unsafe_wdf_function_binding!(
                 WdfSpinLockCreate,
@@ -90,6 +102,7 @@ impl OutboundRing {
         if !nt_success(status) {
             return status;
         }
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.0.get() };
         state.memory = memory;
         state.buffer = buffer.cast();
@@ -99,7 +112,9 @@ impl OutboundRing {
     }
 
     /// 将一次串口写操作切分成一个或多个 ABI 帧并原子入队。
+    // 函数 push：添加并登记指定对象。
     pub unsafe fn push(&self, port: u16, payload: *const u8, length: usize) -> NTSTATUS {
+        // 局部变量 chunks：保存当前处理步骤所需的中间值。
         let chunks = if length == 0 {
             1
         } else {
@@ -109,20 +124,28 @@ impl OutboundRing {
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         unsafe { self.acquire() };
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.0.get() };
         if OUTBOUND_SLOT_COUNT - state.count < chunks {
             unsafe { self.release() };
             return STATUS_DEVICE_BUSY;
         }
+        // 局部变量 write_id：保存当前对象的编号、位置或唯一标识。
         let write_id = state.next_write_id;
         state.next_write_id = state.next_write_id.saturating_add(1);
+        // 局部变量 offset：保存当前对象的编号、位置或唯一标识。
         let mut offset = 0usize;
         for chunk in 0..chunks {
+            // 局部变量 payload_size：保存长度、数量或容量限制。
             let payload_size = min(length.saturating_sub(offset), MAX_FRAME_PAYLOAD);
+            // 局部变量 slot_index：保存当前对象的编号、位置或唯一标识。
             let slot_index = (state.head + state.count) % OUTBOUND_SLOT_COUNT;
+            // 局部变量 slot：保存当前处理步骤所需的中间值。
             let slot = unsafe { state.buffer.add(slot_index * SLOT_SIZE) };
+            // 局部变量 sequence：保存当前对象的编号、位置或唯一标识。
             let sequence = state.next_sequence;
             state.next_sequence = state.next_sequence.saturating_add(1);
+            // 局部变量 flags：保存当前处理步骤所需的中间值。
             let mut flags = 0;
             if chunk == 0 {
                 flags |= FRAME_FLAG_BEGIN;
@@ -132,7 +155,9 @@ impl OutboundRing {
             if chunk + 1 == chunks {
                 flags |= FRAME_FLAG_END;
             }
+            // 局部变量 record_size：保存长度、数量或容量限制。
             let record_size = align8(size_of::<FrameHeader>() + payload_size);
+            // 局部变量 header：保存当前处理步骤所需的中间值。
             let header = FrameHeader {
                 magic: FRAME_MAGIC,
                 record_size: record_size as u32,
@@ -157,6 +182,7 @@ impl OutboundRing {
                         payload_size,
                     );
                 }
+                // 局部变量 padding：保存当前处理步骤所需的中间值。
                 let padding = record_size - size_of::<FrameHeader>() - payload_size;
                 if padding != 0 {
                     core::ptr::write_bytes(
@@ -174,6 +200,7 @@ impl OutboundRing {
     }
 
     /// 把尽可能多的完整帧复制到调用方缓冲区并推进读游标。
+    // 函数 pop_into：封装对应处理步骤，并集中管理其状态与错误边界。
     pub unsafe fn pop_into(
         &self,
         output: *mut u8,
@@ -185,14 +212,18 @@ impl OutboundRing {
             return STATUS_BUFFER_TOO_SMALL;
         }
         unsafe { self.acquire() };
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.0.get() };
         if state.count == 0 {
             unsafe { self.release() };
             return STATUS_NO_MORE_ENTRIES;
         }
         while state.count != 0 {
+            // 局部变量 slot：保存当前处理步骤所需的中间值。
             let slot = unsafe { state.buffer.add(state.head * SLOT_SIZE) };
+            // 局部变量 header：保存当前处理步骤所需的中间值。
             let header = unsafe { &*slot.cast::<FrameHeader>() };
+            // 局部变量 record_size：保存长度、数量或容量限制。
             let record_size = header.record_size as usize;
             if *written + record_size > output_size {
                 break;
@@ -211,12 +242,17 @@ impl OutboundRing {
     }
 
     /// 统计指定端口尚未被控制端读取的载荷字节数。
+    // 函数 queued_for_port：封装对应处理步骤，并集中管理其状态与错误边界。
     pub unsafe fn queued_for_port(&self, port: u16) -> u32 {
         unsafe { self.acquire() };
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &*self.0.get() };
+        // 局部变量 total：保存当前处理步骤所需的中间值。
         let mut total = 0u32;
         for index in 0..state.count {
+            // 局部变量 slot_index：保存当前对象的编号、位置或唯一标识。
             let slot_index = (state.head + index) % OUTBOUND_SLOT_COUNT;
+            // 局部变量 header：保存当前处理步骤所需的中间值。
             let header = unsafe {
                 &*state
                     .buffer
@@ -232,20 +268,29 @@ impl OutboundRing {
     }
 
     /// 原地压缩队列，删除属于指定端口的全部帧。
+    // 函数 clear_port：移除指定对象并清理关联状态。
     pub unsafe fn clear_port(&self, port: u16) {
         unsafe { self.acquire() };
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.0.get() };
+        // 局部变量 original_count：保存长度、数量或容量限制。
         let original_count = state.count;
+        // 局部变量 kept：保存当前处理步骤所需的中间值。
         let mut kept = 0usize;
         for index in 0..original_count {
+            // 局部变量 source_index：保存当前对象的编号、位置或唯一标识。
             let source_index = (state.head + index) % OUTBOUND_SLOT_COUNT;
+            // 局部变量 source：保存当前处理步骤所需的中间值。
             let source = unsafe { state.buffer.add(source_index * SLOT_SIZE) };
+            // 局部变量 header：保存当前处理步骤所需的中间值。
             let header = unsafe { &*source.cast::<FrameHeader>() };
             if header.port == port {
                 continue;
             }
+            // 局部变量 destination_index：保存当前对象的编号、位置或唯一标识。
             let destination_index = (state.head + kept) % OUTBOUND_SLOT_COUNT;
             if destination_index != source_index {
+                // 局部变量 destination：保存当前处理步骤所需的中间值。
                 let destination = unsafe { state.buffer.add(destination_index * SLOT_SIZE) };
                 unsafe { copy(source, destination, SLOT_SIZE) };
             }
@@ -256,14 +301,17 @@ impl OutboundRing {
     }
 
     /// 获取发送环自旋锁。
+    // 函数 acquire：获取资源所有权并防止并发冲突。
     unsafe fn acquire(&self) {
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, (*self.0.get()).lock) };
     }
     /// 释放发送环自旋锁。
+    // 函数 release：释放持有的句柄、内存或同步资源。
     unsafe fn release(&self) {
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockRelease, (*self.0.get()).lock) };
     }
 }
 
 /// 驱动生命周期内唯一的虚拟串口发送环。
+// 常量或全局状态 OUTBOUND：保存当前处理步骤所需的中间值。
 pub static OUTBOUND: OutboundRing = OutboundRing::uninitialized();

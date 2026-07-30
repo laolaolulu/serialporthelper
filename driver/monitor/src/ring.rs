@@ -1,3 +1,5 @@
+//! 模块职责：实现存放监控事件的非分页环形缓冲区及受监控端口位图。
+
 //! Fixed-slot, nonpaged event ring and monitor configuration.
 
 use core::cell::UnsafeCell;
@@ -18,11 +20,16 @@ use com_abi::monitor::{
 };
 use com_driver_support::SpinLockGuard;
 
+// 常量或全局状态 RING_TAG：保存当前处理步骤所需的中间值。
 const RING_TAG: ULONG = u32::from_be_bytes(*b"nMCm");
+// 常量或全局状态 SLOT_COUNT：保存长度、数量或容量限制。
 const SLOT_COUNT: usize = 1024;
+// 常量或全局状态 SLOT_SIZE：保存长度、数量或容量限制。
 const SLOT_SIZE: usize = align8(size_of::<EventHeader>() + MAX_PAYLOAD);
+// 常量或全局状态 RING_SIZE：保存长度、数量或容量限制。
 const RING_SIZE: usize = SLOT_COUNT * SLOT_SIZE;
 
+// 结构体 EventRingState：集中表达该模块中的相关数据和行为。
 struct EventRingState {
     memory: WDFMEMORY,
     buffer: *mut u8,
@@ -34,6 +41,7 @@ struct EventRingState {
     events_overwritten: u64,
 }
 
+// 结构体 EventRing：集中表达该模块中的相关数据和行为。
 pub struct EventRing {
     state: UnsafeCell<EventRingState>,
 }
@@ -42,6 +50,7 @@ pub struct EventRing {
 unsafe impl Sync for EventRing {}
 
 impl EventRing {
+    // 常量或全局状态 fn：保存当前处理步骤所需的中间值。
     pub const fn uninitialized() -> Self {
         Self {
             state: UnsafeCell::new(EventRingState {
@@ -57,11 +66,15 @@ impl EventRing {
         }
     }
 
+    // 函数 initialize：初始化所需资源和运行状态。
     pub unsafe fn initialize(&self) -> NTSTATUS {
+        // 局部变量 memory：保存当前处理步骤所需的中间值。
         let mut memory: WDFMEMORY = null_mut();
+        // 局部变量 buffer：保存当前处理的二进制数据或缓冲区。
         let mut buffer: PVOID = null_mut();
 
         // SAFETY: The framework owns this nonpaged allocation for the driver lifetime.
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe {
             call_unsafe_wdf_function_binding!(
                 WdfMemoryCreate,
@@ -77,8 +90,10 @@ impl EventRing {
             return status;
         }
 
+        // 局部变量 lock：保存对应的系统资源或同步对象句柄。
         let mut lock: WDFSPINLOCK = null_mut();
         // SAFETY: A top-level spin lock may use default object attributes.
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe {
             call_unsafe_wdf_function_binding!(
                 WdfSpinLockCreate,
@@ -92,6 +107,7 @@ impl EventRing {
 
         // SAFETY: DriverEntry is single-threaded and no callback can access the
         // ring before initialization returns.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.state.get() };
         state.memory = memory;
         state.buffer = buffer.cast();
@@ -101,6 +117,7 @@ impl EventRing {
         STATUS_SUCCESS
     }
 
+    // 函数 add_port：添加并登记指定对象。
     pub unsafe fn add_port(&self, index: u16) -> NTSTATUS {
         if !(1..=256).contains(&index) {
             return STATUS_INVALID_PARAMETER;
@@ -108,7 +125,9 @@ impl EventRing {
         // SAFETY: Initialization creates the lock before public use.
         unsafe { self.acquire() };
         // SAFETY: The held spin lock grants exclusive state access.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.state.get() };
+        // 局部变量 status：保存操作返回的状态码或结果。
         let status = if Self::bit(state, index) {
             STATUS_SUCCESS
         } else if state.monitored_count as usize >= MAX_MONITORED_PORTS {
@@ -123,6 +142,7 @@ impl EventRing {
         status
     }
 
+    // 函数 remove_port：移除指定对象并清理关联状态。
     pub unsafe fn remove_port(&self, index: u16) -> NTSTATUS {
         if !(1..=256).contains(&index) {
             return STATUS_INVALID_PARAMETER;
@@ -130,6 +150,7 @@ impl EventRing {
         // SAFETY: Initialization creates the lock before public use.
         unsafe { self.acquire() };
         // SAFETY: The held spin lock grants exclusive state access.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.state.get() };
         if Self::bit(state, index) {
             Self::set_bit(state, index, false);
@@ -140,15 +161,18 @@ impl EventRing {
         STATUS_SUCCESS
     }
 
+    // 函数 query_ports：查询并返回对应状态或标识值。
     pub unsafe fn query_ports(&self, output: &mut PortList) {
         // SAFETY: Initialization creates the lock before public use.
         unsafe { self.acquire() };
         // SAFETY: The held spin lock grants stable state access.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &*self.state.get() };
         for index in 1u16..=256 {
             if !Self::bit(state, index) {
                 continue;
             }
+            // 局部变量 cursor：保存当前处理步骤所需的中间值。
             let cursor = output.count as usize;
             if cursor == output.ports.len() {
                 break;
@@ -165,6 +189,7 @@ impl EventRing {
         unsafe { self.release() };
     }
 
+    // 函数 update_presence：更新对应配置或运行状态。
     pub unsafe fn update_presence(&self, index: u16, present: bool) {
         if !(1..=256).contains(&index) {
             return;
@@ -172,7 +197,9 @@ impl EventRing {
         // SAFETY: Initialization creates the lock before public use.
         unsafe { self.acquire() };
         // SAFETY: The held spin lock grants exclusive state access.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.state.get() };
+        // 局部变量 count：保存长度、数量或容量限制。
         let count = &mut state.present_counts[index as usize];
         if present {
             *count = count.saturating_add(1);
@@ -183,18 +210,22 @@ impl EventRing {
         unsafe { self.release() };
     }
 
+    // 函数 is_monitored：检查输入或当前状态是否满足约束。
     pub unsafe fn is_monitored(&self, index: u16) -> bool {
         if !(1..=256).contains(&index) {
             return false;
         }
         // SAFETY: Initialization publishes the lock before callbacks can reach this method.
+        // 局部变量 lock：保存对应的系统资源或同步对象句柄。
         let lock = unsafe { (*self.state.get()).lock };
         // SAFETY: This WDF lock exclusively protects `state`.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { SpinLockGuard::acquire(lock, &self.state) };
         Self::bit(&state, index)
     }
 
     #[allow(clippy::too_many_arguments)]
+    // 函数 append：添加并登记指定对象。
     pub unsafe fn append(
         &self,
         direction: Direction,
@@ -211,6 +242,7 @@ impl EventRing {
         // SAFETY: Initialization creates the lock before public use.
         unsafe { self.acquire() };
         // SAFETY: The held spin lock grants exclusive state access.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &mut *self.state.get() };
         if state.buffer.is_null() || !Self::bit(state, port_index) {
             // SAFETY: Paired with acquire above.
@@ -218,19 +250,24 @@ impl EventRing {
             return false;
         }
 
+        // 局部变量 sequence：保存当前对象的编号、位置或唯一标识。
         let sequence = state.next_sequence;
         state.next_sequence = state.next_sequence.saturating_add(1);
         if sequence > SLOT_COUNT as u64 {
             state.events_overwritten = state.events_overwritten.saturating_add(1);
         }
 
+        // 局部变量 payload_size：保存长度、数量或容量限制。
         let payload_size = min(original_size, MAX_PAYLOAD);
+        // 局部变量 record_size：保存长度、数量或容量限制。
         let record_size = align8(size_of::<EventHeader>() + payload_size);
+        // 局部变量 flags：保存当前处理步骤所需的中间值。
         let mut flags = 0;
         if payload_size < original_size {
             flags |= EVENT_FLAG_TRUNCATED;
         }
 
+        // 局部变量 header：保存当前处理步骤所需的中间值。
         let header = EventHeader {
             magic: EVENT_MAGIC,
             record_size: record_size as u32,
@@ -246,10 +283,12 @@ impl EventRing {
             port_name: format_port_name(port_index),
         };
 
+        // 局部变量 slot：保存当前处理步骤所需的中间值。
         let slot = ((sequence - 1) as usize % SLOT_COUNT) * SLOT_SIZE;
         // SAFETY: slot selects one complete fixed-size allocation slot. The
         // caller guarantees payload is valid for payload_size bytes.
         unsafe {
+            // 局部变量 destination：保存当前处理步骤所需的中间值。
             let destination = state.buffer.add(slot);
             copy_nonoverlapping(
                 (&raw const header).cast::<u8>(),
@@ -263,6 +302,7 @@ impl EventRing {
                     payload_size,
                 );
             }
+            // 局部变量 padding：保存当前处理步骤所需的中间值。
             let padding = record_size - size_of::<EventHeader>() - payload_size;
             if padding != 0 {
                 core::ptr::write_bytes(
@@ -277,6 +317,7 @@ impl EventRing {
         true
     }
 
+    // 函数 copy_since：复制或组合数据并生成完整结果。
     pub unsafe fn copy_since(
         &self,
         cursor: &mut u64,
@@ -292,9 +333,13 @@ impl EventRing {
         // SAFETY: Initialization creates the lock before public use.
         unsafe { self.acquire() };
         // SAFETY: The held spin lock grants exclusive cursor and stable ring access.
+        // 局部变量 state：保存当前请求、上下文或配置状态。
         let state = unsafe { &*self.state.get() };
+        // 局部变量 next：保存当前处理步骤所需的中间值。
         let next = state.next_sequence;
+        // 局部变量 oldest：保存当前处理步骤所需的中间值。
         let oldest = max(1, next.saturating_sub(SLOT_COUNT as u64));
+        // 局部变量 reader_overflow：保存当前处理步骤所需的中间值。
         let reader_overflow = *cursor < oldest;
         if reader_overflow {
             *cursor = oldest;
@@ -305,17 +350,23 @@ impl EventRing {
             return STATUS_NO_MORE_ENTRIES;
         }
 
+        // 局部变量 written：保存当前处理步骤所需的中间值。
         let mut written = 0usize;
+        // 局部变量 first_record：保存当前处理的二进制数据或缓冲区。
         let mut first_record = true;
         while *cursor < next {
+            // 局部变量 sequence：保存当前对象的编号、位置或唯一标识。
             let sequence = *cursor;
+            // 局部变量 slot：保存当前处理步骤所需的中间值。
             let slot = ((sequence - 1) as usize % SLOT_COUNT) * SLOT_SIZE;
             // SAFETY: The ring lock prevents this slot from changing while read.
+            // 局部变量 header：保存当前处理步骤所需的中间值。
             let header = unsafe { &*state.buffer.add(slot).cast::<EventHeader>() };
             if header.magic != EVENT_MAGIC || header.sequence != sequence {
                 *cursor += 1;
                 continue;
             }
+            // 局部变量 record_size：保存长度、数量或容量限制。
             let record_size = header.record_size as usize;
             if record_size < size_of::<EventHeader>() || record_size > SLOT_SIZE {
                 *cursor += 1;
@@ -348,20 +399,27 @@ impl EventRing {
         }
     }
 
+    // 函数 next_sequence：封装对应处理步骤，并集中管理其状态与错误边界。
     pub unsafe fn next_sequence(&self) -> u64 {
         // SAFETY: Initialization publishes the lock before callbacks can reach this method.
+        // 局部变量 lock：保存对应的系统资源或同步对象句柄。
         let lock = unsafe { (*self.state.get()).lock };
         // SAFETY: This WDF lock exclusively protects `state`.
         unsafe { SpinLockGuard::acquire(lock, &self.state) }.next_sequence
     }
 
+    // 函数 bit：封装对应处理步骤，并集中管理其状态与错误边界。
     fn bit(state: &EventRingState, index: u16) -> bool {
+        // 局部变量 bit：保存当前处理步骤所需的中间值。
         let bit = (index - 1) as usize;
         (state.monitored_bits[bit / 64] & (1u64 << (bit % 64))) != 0
     }
 
+    // 函数 set_bit：更新对应配置或运行状态。
     fn set_bit(state: &mut EventRingState, index: u16, enabled: bool) {
+        // 局部变量 bit：保存当前处理步骤所需的中间值。
         let bit = (index - 1) as usize;
+        // 局部变量 mask：保存当前处理步骤所需的中间值。
         let mask = 1u64 << (bit % 64);
         if enabled {
             state.monitored_bits[bit / 64] |= mask;
@@ -370,33 +428,42 @@ impl EventRing {
         }
     }
 
+    // 函数 acquire：获取资源所有权并防止并发冲突。
     unsafe fn acquire(&self) {
         // SAFETY: Initialization publishes a live WDF spin lock before callbacks.
+        // 局部变量 lock：保存对应的系统资源或同步对象句柄。
         let lock = unsafe { (*self.state.get()).lock };
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, lock) };
     }
 
+    // 函数 release：释放持有的句柄、内存或同步资源。
     unsafe fn release(&self) {
         // SAFETY: The current thread owns this WDF spin lock.
+        // 局部变量 lock：保存对应的系统资源或同步对象句柄。
         let lock = unsafe { (*self.state.get()).lock };
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockRelease, lock) };
     }
 }
 
+// 常量或全局状态 fn：保存当前处理步骤所需的中间值。
 const fn align8(value: usize) -> usize {
     (value + 7) & !7
 }
 
+// 函数 query_performance_counter：查询并返回对应状态或标识值。
 fn query_performance_counter() -> i64 {
     // SAFETY: The optional frequency output points to a valid local.
     unsafe {
+        // 局部变量 frequency：保存当前处理步骤所需的中间值。
         let mut frequency = 0i64;
         KeQueryPerformanceCounter(&raw mut frequency)
     }
 }
 
+// 常量或全局状态 EVENT_RING：保存当前处理步骤所需的中间值。
 pub static EVENT_RING: EventRing = EventRing::uninitialized();
 
 unsafe extern "system" {
+    // 函数 KeQueryPerformanceCounter：封装对应处理步骤，并集中管理其状态与错误边界。
     fn KeQueryPerformanceCounter(performance_frequency: *mut i64) -> i64;
 }

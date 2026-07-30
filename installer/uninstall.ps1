@@ -1,19 +1,29 @@
-﻿[CmdletBinding()]
+﻿# 脚本职责：执行 installer\uninstall.ps1 对应的驱动构建、安装、卸载或设备维护流程。
+
+[CmdletBinding()]
 param(
     [switch]$RestartPorts,
     [switch]$NonInteractive,
     [switch]$WaitForExit
 )
 
+# 变量 $ErrorActionPreference：保存当前处理步骤所需的中间值。
 $ErrorActionPreference = 'Stop'
+# 变量 $ToolService：保存对应的系统资源或同步对象句柄。
 $ToolService = 'com-tool'
+# 变量 $VirtualService：保存对应的系统资源或同步对象句柄。
 $VirtualService = 'com-virtual'
+# 变量 $LegacyMonitorService：保存对应的系统资源或同步对象句柄。
 $LegacyMonitorService = 'com-monitor'
+# 变量 $LegacyVirtualPortService：保存对应的系统资源或同步对象句柄。
 $LegacyVirtualPortService = 'com-virtual-port'
+# 变量 $PortsClassKey：保存名称、路径或文本配置值。
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
+# 变量 $ClaimsKey：保存名称、路径或文本配置值。
 $ClaimsKey = 'HKLM:\SOFTWARE\laolaolulu.serialport\ComDbClaims'
 
+# 函数 Set-ChineseConsoleFont：更新对应配置或运行状态。
 function Set-ChineseConsoleFont {
     if ([Console]::IsOutputRedirected) {
         return
@@ -89,15 +99,20 @@ namespace SerialPortHelperUninstaller
     [void][SerialPortHelperUninstaller.ConsoleFont]::TrySetChineseFont()
 }
 
+# 函数 Test-Administrator：检查输入或当前状态是否满足约束。
 function Test-Administrator {
+    # 变量 $Identity：保存当前处理步骤所需的中间值。
     $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    # 变量 $Principal：保存当前处理步骤所需的中间值。
     $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
     return $Principal.IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# 函数 Invoke-ElevatedSelf：封装对应处理步骤，并集中管理其状态与错误边界。
 function Invoke-ElevatedSelf {
     Write-Host 'Requesting administrator privileges... (正在请求管理员权限...)'
+    # 变量 $Arguments：保存当前处理步骤所需的中间值。
     $Arguments = @(
         '-NoLogo',
         '-NoProfile',
@@ -115,6 +130,7 @@ function Invoke-ElevatedSelf {
     }
 
     try {
+        # 变量 $Process：保存当前处理步骤所需的中间值。
         $Process = Start-Process -FilePath 'powershell.exe' `
             -Verb RunAs -ArgumentList $Arguments -Wait -PassThru
         exit $Process.ExitCode
@@ -127,12 +143,14 @@ function Invoke-ElevatedSelf {
     }
 }
 
+# 函数 Get-PortsUpperFilters：查询并返回对应状态或标识值。
 function Get-PortsUpperFilters {
     return @((Get-ItemProperty -Path $PortsClassKey -Name UpperFilters `
         -ErrorAction SilentlyContinue).UpperFilters) |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 }
 
+# 函数 Get-SuiteDevices：查询并返回对应状态或标识值。
 function Get-SuiteDevices {
     return @(Get-PnpDevice -ErrorAction SilentlyContinue |
         Where-Object {
@@ -143,6 +161,7 @@ function Get-SuiteDevices {
         })
 }
 
+# 函数 Remove-ConfiguredVirtualPorts：移除指定对象并清理关联状态。
 function Remove-ConfiguredVirtualPorts {
     if (-not ('SerialPortHelperUninstaller.VirtualPorts' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -235,6 +254,7 @@ namespace SerialPortHelperUninstaller
     }
 
     try {
+        # 变量 $Ports：保存当前处理步骤所需的中间值。
         $Ports = @([SerialPortHelperUninstaller.VirtualPorts]::Query())
     } catch [ComponentModel.Win32Exception] {
         if ($_.Exception.NativeErrorCode -in @(2, 3)) {
@@ -253,6 +273,7 @@ namespace SerialPortHelperUninstaller
         return $false
     }
 
+    # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
     $PendingRestart = $false
     foreach ($Port in $Ports) {
         try {
@@ -261,6 +282,7 @@ namespace SerialPortHelperUninstaller
                 [uint16]$Port)
         } catch {
             Write-Warning "Could not remove COM$Port through the virtual bus: $($_.Exception.Message) (无法通过虚拟总线删除 COM$Port。)"
+            # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
             $PendingRestart = $true
         }
     }
@@ -268,6 +290,7 @@ namespace SerialPortHelperUninstaller
     return $PendingRestart
 }
 
+# 函数 Remove-PnpDevices：移除指定对象并清理关联状态。
 function Remove-PnpDevices {
     param(
         [object[]]$Devices = @(),
@@ -275,6 +298,7 @@ function Remove-PnpDevices {
         [Parameter(Mandatory = $true)][string]$ChineseDescription
     )
 
+    # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
     $PendingRestart = $false
     if ($Devices.Count -eq 0) {
         Write-Host "No $Description devices were found. (未发现${ChineseDescription}设备。)"
@@ -282,41 +306,52 @@ function Remove-PnpDevices {
     }
     foreach ($Device in $Devices) {
         Write-Host "Removing $($Device.InstanceId)... (正在删除 $($Device.InstanceId)...)"
+        # 变量 $Output：保存当前处理的二进制数据或缓冲区。
         $Output = & pnputil.exe /remove-device $Device.InstanceId /subtree 2>&1
         $Output | ForEach-Object { Write-Host $_ }
+        # 变量 $OutputText：保存名称、路径或文本配置值。
         $OutputText = $Output | Out-String
         if ($LASTEXITCODE -ne 0 -or
             $OutputText -match 'reboot is needed|pending system reboot') {
             Write-Warning "Could not completely remove $($Device.InstanceId); a restart may be required. (无法完全删除 $($Device.InstanceId)，可能需要重启。)"
+            # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
             $PendingRestart = $true
         }
     }
     return $PendingRestart
 }
 
+# 函数 Remove-DriverStorePackages：移除指定对象并清理关联状态。
 function Remove-DriverStorePackages {
     param([Parameter(Mandatory = $true)][string[]]$OriginalNames)
 
+    # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
     $PendingRestart = $false
+    # 变量 $Drivers：保存当前处理步骤所需的中间值。
     $Drivers = @(Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
         Where-Object {
+            # 变量 $Original：保存当前处理步骤所需的中间值。
             $Original = [IO.Path]::GetFileName($_.OriginalFileName)
             $OriginalNames -contains $Original
         })
     foreach ($Driver in $Drivers) {
         Write-Host "Removing Driver Store package $($Driver.Driver)... (正在删除驱动仓库包 $($Driver.Driver)...)"
+        # 变量 $Output：保存当前处理的二进制数据或缓冲区。
         $Output = & pnputil.exe /delete-driver $Driver.Driver /uninstall /force 2>&1
         $Output | ForEach-Object { Write-Host $_ }
+        # 变量 $OutputText：保存名称、路径或文本配置值。
         $OutputText = $Output | Out-String
         if ($LASTEXITCODE -ne 0 -or
             $OutputText -match 'reboot is needed|pending system reboot') {
             Write-Warning "Could not completely remove Driver Store package $($Driver.Driver); a restart may be required. (无法完全删除驱动仓库包 $($Driver.Driver)，可能需要重启。)"
+            # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
             $PendingRestart = $true
         }
     }
     return $PendingRestart
 }
 
+# 函数 Remove-ServiceEntry：移除指定对象并清理关联状态。
 function Remove-ServiceEntry {
     param([Parameter(Mandatory = $true)][string]$Name)
 
@@ -334,7 +369,9 @@ function Remove-ServiceEntry {
     Write-Host "Stopping and deleting service $Name... (正在停止并删除服务 $Name...)"
     & sc.exe stop $Name 2>&1 | Out-Null
     & sc.exe delete $Name 2>&1 | Out-Null
+    # 变量 $DeleteExit：保存当前处理步骤所需的中间值。
     $DeleteExit = $LASTEXITCODE
+    # 变量 $Deadline：保存超时或时间边界。
     $Deadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $Deadline -and
         (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name")) {
@@ -348,6 +385,7 @@ function Remove-ServiceEntry {
     return $false
 }
 
+# 函数 Release-OwnedComDbClaims：释放持有的句柄、内存或同步资源。
 function Release-OwnedComDbClaims {
     if (-not (Test-Path $ClaimsKey)) {
         return
@@ -388,12 +426,15 @@ namespace SerialPortHelperUninstaller
 '@
     }
 
+    # 变量 $Claims：保存当前处理步骤所需的中间值。
     $Claims = Get-ItemProperty -Path $ClaimsKey
     foreach ($Property in $Claims.PSObject.Properties) {
         if ($Property.Name -notmatch '^COM([1-9][0-9]{0,2})$') {
             continue
         }
+        # 变量 $Port：保存当前对象的编号、位置或唯一标识。
         $Port = [uint32]$Matches[1]
+        # 变量 $Status：保存操作返回的状态码或结果。
         $Status = [SerialPortHelperUninstaller.ComDb]::Release($Port)
         if ($Status -eq 0) {
             Write-Host "Released COM$Port from the COM port database. (已从 COM 端口数据库释放 COM$Port。)"
@@ -403,6 +444,7 @@ namespace SerialPortHelperUninstaller
             Write-Warning "Could not release COM$Port from the COM port database (error $Status). (无法从 COM 端口数据库释放 COM$Port，错误 $Status。)"
         }
     }
+    # 变量 $RemainingClaims：保存当前处理步骤所需的中间值。
     $RemainingClaims = @((Get-ItemProperty -Path $ClaimsKey).
         PSObject.Properties |
         Where-Object { $_.Name -match '^COM([1-9][0-9]{0,2})$' })
@@ -418,10 +460,13 @@ if (-not (Test-Administrator)) {
 }
 
 Write-Host 'Uninstalling the laolaolulu.serialport driver suite... (正在卸载 laolaolulu.serialport 驱动套件...)'
+# 变量 $RestartRequired：记录对应条件或生命周期状态。
 $RestartRequired = $false
+# 变量 $HadMonitorState：保存当前请求、上下文或配置状态。
 $HadMonitorState =
     (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService") -or
     (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$LegacyMonitorService")
+# 变量 $HadMonitorState：保存当前请求、上下文或配置状态。
 $HadMonitorState = $HadMonitorState -or [bool](Get-PortsUpperFilters |
     Where-Object {
         [string]::Equals($_, $ToolService,
@@ -431,27 +476,35 @@ $HadMonitorState = $HadMonitorState -or [bool](Get-PortsUpperFilters |
     })
 
 if (Remove-ConfiguredVirtualPorts) {
+    # 变量 $RestartRequired：记录对应条件或生命周期状态。
     $RestartRequired = $true
 }
 
+# 变量 $AllDevices：保存当前处理步骤所需的中间值。
 $AllDevices = Get-SuiteDevices
+# 变量 $VirtualPorts：保存当前处理步骤所需的中间值。
 $VirtualPorts = @($AllDevices |
     Where-Object { $_.InstanceId -like 'COMVIRTUAL\PORT*' })
 if (Remove-PnpDevices -Devices $VirtualPorts `
         -Description 'virtual COM port' `
         -ChineseDescription '虚拟 COM 端口') {
+    # 变量 $RestartRequired：记录对应条件或生命周期状态。
     $RestartRequired = $true
 }
 
+# 变量 $RootDevices：保存当前处理步骤所需的中间值。
 $RootDevices = @($AllDevices |
     Where-Object { $_.InstanceId -notlike 'COMVIRTUAL\PORT*' })
 if (Remove-PnpDevices -Devices $RootDevices `
         -Description 'virtual serial bus' `
         -ChineseDescription '虚拟串口总线') {
+    # 变量 $RestartRequired：记录对应条件或生命周期状态。
     $RestartRequired = $true
 }
 
+# 变量 $Existing：保存当前处理步骤所需的中间值。
 $Existing = Get-PortsUpperFilters
+# 变量 $Remaining：保存当前处理步骤所需的中间值。
 $Remaining = @($Existing | Where-Object {
         -not [string]::Equals($_, $ToolService,
             [StringComparison]::OrdinalIgnoreCase) -and
@@ -468,13 +521,16 @@ if ($Remaining.Count -eq 0) {
 
 if ($RestartPorts -and $HadMonitorState) {
     Write-Warning 'Restarting all Ports-class devices; serial connections will be interrupted. (正在重启所有端口类设备，串口连接将暂时中断。)'
+    # 变量 $RefreshOutput：保存当前处理的二进制数据或缓冲区。
     $RefreshOutput = & (Join-Path $PSScriptRoot 'restart-ports.ps1') 2>&1
     $RefreshOutput | ForEach-Object { Write-Host $_ }
     if (($RefreshOutput | Out-String) -match
         'needs a restart|pending system reboot') {
+        # 变量 $RestartRequired：记录对应条件或生命周期状态。
         $RestartRequired = $true
     }
 } elseif ($HadMonitorState) {
+    # 变量 $RestartRequired：记录对应条件或生命周期状态。
     $RestartRequired = $true
 }
 
@@ -482,6 +538,7 @@ if (Remove-DriverStorePackages -OriginalNames @(
         'com_virtual.inf', 'com_tool.inf',
         'com_monitor.inf', 'com_virtual_port.inf',
         'com_virtual_bus.inf')) {
+    # 变量 $RestartRequired：记录对应条件或生命周期状态。
     $RestartRequired = $true
 }
 
@@ -489,6 +546,7 @@ foreach ($Service in @(
         $VirtualService, $ToolService,
         $LegacyVirtualPortService, $LegacyMonitorService)) {
     if (Remove-ServiceEntry -Name $Service) {
+        # 变量 $RestartRequired：记录对应条件或生命周期状态。
         $RestartRequired = $true
     }
 }
@@ -497,14 +555,18 @@ Release-OwnedComDbClaims
 
 if ((Get-SuiteDevices).Count -ne 0) {
     Write-Warning 'Some virtual COM devices are still pending removal. (部分虚拟 COM 设备仍在等待删除。)'
+    # 变量 $RestartRequired：记录对应条件或生命周期状态。
     $RestartRequired = $true
 }
 
+# 变量 $ExitCode：保存操作返回的状态码或结果。
 $ExitCode = 0
 if ($RestartRequired) {
     Write-Warning 'Uninstallation is complete, but Windows must be restarted to finish removing the driver. (卸载操作已完成，但必须重启 Windows 才能完成驱动删除。)'
+    # 变量 $ExitCode：保存操作返回的状态码或结果。
     $ExitCode = 3010
     if (-not $NonInteractive) {
+        # 变量 $Answer：保存当前处理步骤所需的中间值。
         $Answer = Read-Host 'Restart Windows now? [y/N] (是否现在重启 Windows？[y/N])'
         if ($Answer -match '^(?i:y|yes)$') {
             Restart-Computer

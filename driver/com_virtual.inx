@@ -1,3 +1,5 @@
+; 文件职责：定义 com_virtual.inx 对应驱动包的设备匹配、服务、文件复制和注册表安装规则。
+
 ; com-virtual KMDF Ports-class presentation driver for com-tool.
 
 [Version]

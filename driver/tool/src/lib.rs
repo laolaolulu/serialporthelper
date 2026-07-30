@@ -1,7 +1,7 @@
+//! 模块职责：实现虚拟串口总线驱动入口、子设备枚举和初始化诊断。
+
 // Copyright (c) 2026 laolaolulu.
 // License: MIT OR Apache-2.0
-
-//! KMDF 串口监控过滤器、动态虚拟串口总线和 Win32 控制入口。
 
 #![no_std]
 
@@ -29,10 +29,14 @@ use wdk_sys::{
 use crate::serial::SerialSettings;
 use com_driver_support::ObjectAttributes;
 
+// 常量或全局状态 WDF_DRIVER_CONFIG_SIZE：保存长度、数量或容量限制。
 const WDF_DRIVER_CONFIG_SIZE: u32 = core::mem::size_of::<WDF_DRIVER_CONFIG>() as u32;
+// 常量或全局状态 WDF_CHILD_LIST_CONFIG_SIZE：保存长度、数量或容量限制。
 const WDF_CHILD_LIST_CONFIG_SIZE: u32 = core::mem::size_of::<WDF_CHILD_LIST_CONFIG>() as u32;
+// 常量或全局状态 DEVICE_ADD_COUNT：保存长度、数量或容量限制。
 static DEVICE_ADD_COUNT: AtomicU32 = AtomicU32::new(0);
 
+// 结构体 ChildContext：集中表达该模块中的相关数据和行为。
 pub struct ChildContext {
     pub port: u16,
     pub instance_id: u64,
@@ -48,6 +52,7 @@ pub struct ChildContext {
 }
 com_driver_support::declare_context_type!(ChildContext);
 
+// 结构体 ControlRequestContext：集中表达该模块中的相关数据和行为。
 pub struct ControlRequestContext {
     pub port: u16,
     pub polls: u16,
@@ -57,18 +62,23 @@ pub struct ControlRequestContext {
 com_driver_support::declare_context_type!(ControlRequestContext);
 
 #[unsafe(export_name = "DriverEntry")]
+// 函数 driver_entry：封装对应处理步骤，并集中管理其状态与错误边界。
 pub unsafe extern "system" fn driver_entry(
     driver: &mut DRIVER_OBJECT,
     registry_path: PCUNICODE_STRING,
 ) -> NTSTATUS {
+    // 局部变量 config：保存当前请求、上下文或配置状态。
     let mut config = WDF_DRIVER_CONFIG {
         Size: WDF_DRIVER_CONFIG_SIZE,
         EvtDriverDeviceAdd: Some(evt_driver_device_add),
         ..WDF_DRIVER_CONFIG::default()
     };
+    // 局部变量 attributes：保存当前处理步骤所需的中间值。
     let mut attributes = ObjectAttributes::new(null_mut());
     attributes.evt_cleanup_callback = Some(com_monitor_core::evt_driver_cleanup);
+    // 局部变量 driver_handle：保存对应的系统资源或同步对象句柄。
     let mut driver_handle: WDFDRIVER = null_mut();
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDriverCreate,
@@ -82,18 +92,22 @@ pub unsafe extern "system" fn driver_entry(
     if !nt_success(status) {
         return status;
     }
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { com_monitor_core::initialize(driver_handle, registry_path) };
     if !nt_success(status) {
         return status;
     }
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { registry::PORTS.initialize() };
     if !nt_success(status) {
         return status;
     }
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { outbound::OUTBOUND.initialize() };
     if !nt_success(status) {
         return status;
     }
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { control::create(driver_handle) };
     if nt_success(status) {
         println!("[com-tool/virtual] control device ready; port list is empty");
@@ -101,12 +115,15 @@ pub unsafe extern "system" fn driver_entry(
     status
 }
 
+// 函数 evt_driver_device_add：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_driver_device_add(
     driver: WDFDRIVER,
     device_init: *mut WDFDEVICE_INIT,
 ) -> NTSTATUS {
+    // 局部变量 add_index：保存当前对象的编号、位置或唯一标识。
     let add_index = DEVICE_ADD_COUNT.fetch_add(1, Ordering::AcqRel);
     record_bus_diagnostic("ComToolDeviceAddCount", add_index + 1);
+    // 局部变量 use_bus：保存当前处理步骤所需的中间值。
     let use_bus = is_virtual_bus(device_init) || add_index == 0;
     record_bus_diagnostic("ComToolDeviceAddIsBus", use_bus as u32);
     if use_bus {
@@ -116,6 +133,7 @@ extern "C" fn evt_driver_device_add(
     }
 }
 
+// 函数 is_virtual_bus：检查输入或当前状态是否满足约束。
 fn is_virtual_bus(device_init: *mut WDFDEVICE_INIT) -> bool {
     if device_init.is_null() {
         return false;
@@ -150,12 +168,15 @@ fn is_virtual_bus(device_init: *mut WDFDEVICE_INIT) -> bool {
     )
 }
 
+// 函数 device_registry_value_contains：封装对应处理步骤，并集中管理其状态与错误边界。
 fn device_registry_value_contains(
     device_init: *mut WDFDEVICE_INIT,
     value_name: &str,
     expected: &str,
 ) -> bool {
+    // 局部变量 key：保存名称、路径或文本配置值。
     let mut key: WDFKEY = null_mut();
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfFdoInitOpenRegistryKey,
@@ -174,18 +195,24 @@ fn device_registry_value_contains(
         unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
         return false;
     }
+    // 局部变量 name_buffer：保存当前处理的二进制数据或缓冲区。
     let mut name_buffer = [0u16; 32];
     for (target, source) in name_buffer.iter_mut().zip(value_name.bytes()) {
         *target = source as u16;
     }
+    // 局部变量 name：保存名称、路径或文本配置值。
     let name = UNICODE_STRING {
         Length: (value_name.len() * 2) as u16,
         MaximumLength: ((value_name.len() + 1) * 2) as u16,
         Buffer: name_buffer.as_mut_ptr(),
     };
+    // 局部变量 value：保存名称、路径或文本配置值。
     let mut value = [0u16; 128];
+    // 局部变量 value_length：保存长度、数量或容量限制。
     let mut value_length = 0u32;
+    // 局部变量 value_type：保存当前处理步骤所需的中间值。
     let mut value_type = 0u32;
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfRegistryQueryValue,
@@ -201,24 +228,30 @@ fn device_registry_value_contains(
     if !nt_success(status) {
         return false;
     }
+    // 局部变量 used：保存当前处理步骤所需的中间值。
     let used = core::cmp::min(value_length as usize / 2, value.len());
     value[..used]
         .split(|item| *item == 0)
         .any(|item| eq_ascii_case(item, expected))
 }
 
+// 函数 device_property_contains：封装对应处理步骤，并集中管理其状态与错误边界。
 fn device_property_contains(
     device_init: *mut WDFDEVICE_INIT,
     property: DEVICE_REGISTRY_PROPERTY::Type,
     expected: &str,
 ) -> bool {
+    // 局部变量 physical_device：保存对应的系统资源或同步对象句柄。
     let physical_device =
         unsafe { call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init) };
     if physical_device.is_null() {
         return false;
     }
+    // 局部变量 hardware_ids：保存当前处理步骤所需的中间值。
     let mut hardware_ids = [0u16; 128];
+    // 局部变量 required_size：保存长度、数量或容量限制。
     let mut required_size = 0u32;
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         wdk_sys::ntddk::IoGetDeviceProperty(
             physical_device,
@@ -232,12 +265,14 @@ fn device_property_contains(
         return false;
     }
 
+    // 局部变量 used：保存当前处理步骤所需的中间值。
     let used = core::cmp::min(required_size as usize / 2, hardware_ids.len());
     hardware_ids[..used]
         .split(|value| *value == 0)
         .any(|id| eq_ascii_case(id, expected))
 }
 
+// 函数 eq_ascii_case：封装对应处理步骤，并集中管理其状态与错误边界。
 fn eq_ascii_case(wide: &[u16], ascii: &str) -> bool {
     wide.len() == ascii.len()
         && wide
@@ -246,6 +281,7 @@ fn eq_ascii_case(wide: &[u16], ascii: &str) -> bool {
             .all(|(&left, right)| left <= 0x7f && (left as u8).eq_ignore_ascii_case(&right))
 }
 
+// 函数 evt_bus_device_add：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_bus_device_add(
     _driver: WDFDRIVER,
     mut device_init: *mut WDFDEVICE_INIT,
@@ -253,6 +289,7 @@ extern "C" fn evt_bus_device_add(
     if device_init.is_null() {
         return STATUS_INVALID_PARAMETER;
     }
+    // 局部变量 child_config：保存当前请求、上下文或配置状态。
     let mut child_config = WDF_CHILD_LIST_CONFIG {
         Size: WDF_CHILD_LIST_CONFIG_SIZE,
         IdentificationDescriptionSize: core::mem::size_of::<child::ChildIdentification>() as u32,
@@ -267,8 +304,11 @@ extern "C" fn evt_bus_device_add(
             WDF_NO_OBJECT_ATTRIBUTES,
         );
     }
+    // 局部变量 attributes：保存当前处理步骤所需的中间值。
     let mut attributes = ObjectAttributes::new(null_mut());
+    // 局部变量 device：保存对应的系统资源或同步对象句柄。
     let mut device: WDFDEVICE = null_mut();
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceCreate,
@@ -281,6 +321,7 @@ extern "C" fn evt_bus_device_add(
         record_bus_diagnostic("ComToolBusCreateStatus", status as u32);
         return status;
     }
+    // 局部变量 list：保存当前处理步骤所需的中间值。
     let list: WDFCHILDLIST =
         unsafe { call_unsafe_wdf_function_binding!(WdfFdoGetDefaultChildList, device) };
     record_bus_diagnostic("ComToolChildListNull", list.is_null() as u32);
@@ -289,10 +330,14 @@ extern "C" fn evt_bus_device_add(
     STATUS_SUCCESS
 }
 
+// 函数 record_bus_diagnostic：封装对应处理步骤，并集中管理其状态与错误边界。
 pub(crate) fn record_bus_diagnostic(name: &str, value: u32) {
+    // 局部变量 service：保存对应的系统资源或同步对象句柄。
     let service = wide_null("com-tool");
+    // 局部变量 value_name：保存名称、路径或文本配置值。
     let value_name = wide_null(name);
     unsafe {
+        // 局部变量 _：保存当前处理步骤所需的中间值。
         let _ = wdk_sys::ntddk::RtlWriteRegistryValue(
             RTL_REGISTRY_SERVICES,
             service.as_ptr(),
@@ -304,7 +349,9 @@ pub(crate) fn record_bus_diagnostic(name: &str, value: u32) {
     }
 }
 
+// 函数 wide_null：封装对应处理步骤，并集中管理其状态与错误边界。
 fn wide_null(value: &str) -> [u16; 64] {
+    // 局部变量 output：保存当前处理的二进制数据或缓冲区。
     let mut output = [0u16; 64];
     for (index, ch) in value.encode_utf16().take(output.len() - 1).enumerate() {
         output[index] = ch;
@@ -312,6 +359,7 @@ fn wide_null(value: &str) -> [u16; 64] {
     output
 }
 
+// 函数 complete：完成挂起操作并回传状态和结果长度。
 pub(crate) fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
     unsafe {
         call_unsafe_wdf_function_binding!(

@@ -1,7 +1,7 @@
+//! 模块职责：实现每个虚拟 COM 端口的功能驱动、设备命名、请求转发和注册表映射。
+
 // Copyright (c) 2026 laolaolulu.
 // License: MIT OR Apache-2.0
-
-//! 为 com-tool 枚举的子 PDO 提供 Ports 类 KMDF 功能驱动。
 
 #![no_std]
 
@@ -27,6 +27,7 @@ use com_driver_support::{ObjectAttributes, context_type_info};
 
 macro_rules! wdf_size_const {
     ($name:ident, $ty:ty) => {
+        // 宏生成常量 $name：保存对应 WDF 配置结构的 ABI 字节数。
         const $name: wdk_sys::ULONG = core::mem::size_of::<$ty>() as wdk_sys::ULONG;
     };
 }
@@ -41,19 +42,23 @@ wdf_size_const!(
 wdf_size_const!(WDF_REQUEST_SEND_OPTIONS_SIZE, WDF_REQUEST_SEND_OPTIONS);
 
 /// 每个虚拟串口功能设备保存的端口号和父总线目标。
+// 结构体 PortFdoContext：集中表达该模块中的相关数据和行为。
 pub struct PortFdoContext {
     port: u16,
     map_created: u8,
 }
 com_driver_support::declare_context_type!(PortFdoContext);
 
+// 常量或全局状态 GUID_DEVINTERFACE_COMPORT：保存当前对象的编号、位置或唯一标识。
 const GUID_DEVINTERFACE_COMPORT: wdk_sys::GUID = wdk_sys::GUID {
     Data1: 0x86e0d1e0,
     Data2: 0x8089,
     Data3: 0x11d0,
     Data4: [0x9c, 0xe4, 0x08, 0x00, 0x3e, 0x30, 0x1f, 0x73],
 };
+// 常量或全局状态 FILE_DEVICE_SERIAL_PORT：保存当前对象的编号、位置或唯一标识。
 const FILE_DEVICE_SERIAL_PORT: u32 = 0x001b;
+// 常量或全局状态 DEVPKEY_DEVICE_INSTANCE_ID：保存当前对象的编号、位置或唯一标识。
 const DEVPKEY_DEVICE_INSTANCE_ID: DEVPROPKEY = DEVPROPKEY {
     fmtid: wdk_sys::GUID {
         Data1: 0x78c34fc8,
@@ -63,6 +68,7 @@ const DEVPKEY_DEVICE_INSTANCE_ID: DEVPROPKEY = DEVPROPKEY {
     },
     pid: 256,
 };
+// 常量或全局状态 DEVPKEY_DEVICE_FRIENDLY_NAME：保存名称、路径或文本配置值。
 const DEVPKEY_DEVICE_FRIENDLY_NAME: DEVPROPKEY = DEVPROPKEY {
     fmtid: wdk_sys::GUID {
         Data1: 0xa45c254e,
@@ -74,15 +80,18 @@ const DEVPKEY_DEVICE_FRIENDLY_NAME: DEVPROPKEY = DEVPROPKEY {
 };
 
 #[unsafe(export_name = "DriverEntry")]
+// 函数 driver_entry：封装对应处理步骤，并集中管理其状态与错误边界。
 pub unsafe extern "system" fn driver_entry(
     driver: &mut DRIVER_OBJECT,
     registry_path: PCUNICODE_STRING,
 ) -> NTSTATUS {
+    // 局部变量 config：保存当前请求、上下文或配置状态。
     let mut config = WDF_DRIVER_CONFIG {
         Size: WDF_DRIVER_CONFIG_SIZE,
         EvtDriverDeviceAdd: Some(evt_device_add),
         ..WDF_DRIVER_CONFIG::default()
     };
+    // 局部变量 handle：保存对应的系统资源或同步对象句柄。
     let mut handle: WDFDRIVER = null_mut();
     unsafe {
         call_unsafe_wdf_function_binding!(
@@ -96,12 +105,14 @@ pub unsafe extern "system" fn driver_entry(
     }
 }
 
+// 函数 evt_device_add：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE_INIT) -> NTSTATUS {
     record_port_diagnostic("ComVirtualStage", 1);
     if device_init.is_null() {
         record_port_diagnostic("ComVirtualStatus", STATUS_INVALID_PARAMETER as u32);
         return STATUS_INVALID_PARAMETER;
     }
+    // 局部变量 port：保存当前对象的编号、位置或唯一标识。
     let Some(port) = (unsafe { read_port_number_from_init(device_init) }) else {
         record_port_diagnostic(
             "ComVirtualStatus",
@@ -124,6 +135,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
             _WDF_DEVICE_IO_TYPE::WdfDeviceIoBuffered,
         );
     }
+    // 局部变量 pnp_callbacks：保存当前处理步骤所需的中间值。
     let mut pnp_callbacks = WDF_PNPPOWER_EVENT_CALLBACKS {
         Size: WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,
         EvtDeviceSelfManagedIoInit: Some(evt_self_managed_io_start),
@@ -138,6 +150,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         );
     }
 
+    // 局部变量 file_config：保存当前请求、上下文或配置状态。
     let mut file_config = WDF_FILEOBJECT_CONFIG {
         Size: WDF_FILEOBJECT_CONFIG_SIZE,
         EvtDeviceFileCreate: Some(evt_file_create),
@@ -155,9 +168,12 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         );
     }
 
+    // 局部变量 attributes：保存当前处理步骤所需的中间值。
     let mut attributes = ObjectAttributes::new(context_type_info!(PortFdoContext));
     attributes.evt_cleanup_callback = Some(evt_device_cleanup);
+    // 局部变量 device：保存对应的系统资源或同步对象句柄。
     let mut device: WDFDEVICE = null_mut();
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceCreate,
@@ -173,16 +189,19 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     record_port_diagnostic("ComVirtualStage", 3);
 
     unsafe {
+        // 局部变量 context：保存名称、路径或文本配置值。
         let context = get_port_fdo_context(device as WDFOBJECT);
         (*context).port = port;
         (*context).map_created = 0;
     }
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { write_port_name(device, port) };
     if !nt_success(status) {
         record_port_diagnostic("ComVirtualStatus", status as u32);
         return status;
     }
 
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceCreateDeviceInterface,
@@ -198,11 +217,15 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     }
     record_port_diagnostic("ComVirtualStage", 4);
 
+    // 局部变量 port_name：保存名称、路径或文本配置值。
     let port_name = com_abi::virtual_port::format_port_number(port);
+    // 局部变量 link_buffer：保存当前处理的二进制数据或缓冲区。
     let mut link_buffer = [0u16; 32];
     copy_wide(&mut link_buffer, r"\DosDevices\");
     append_wide(&mut link_buffer, &port_name);
+    // 局部变量 link：保存当前处理步骤所需的中间值。
     let mut link = unicode_string(&link_buffer);
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(WdfDeviceCreateSymbolicLink, device, &mut link)
     };
@@ -216,6 +239,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         unsafe { (*get_port_fdo_context(device as WDFOBJECT)).map_created = 1 };
     }
 
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = create_forward_queue(device);
     if !nt_success(status) {
         record_port_diagnostic("ComVirtualStatus", status as u32);
@@ -225,12 +249,16 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     STATUS_SUCCESS
 }
 
+// 函数 evt_self_managed_io_start：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = notify_bus_ready(device);
     record_port_diagnostic("ComVirtualStatus", status as u32);
     record_port_diagnostic("ComVirtualStage", 9);
     if nt_success(status) {
+        // 局部变量 port：保存当前对象的编号、位置或唯一标识。
         let port = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).port };
+        // 局部变量 friendly_name_status：保存操作返回的状态码或结果。
         let friendly_name_status = unsafe { write_friendly_name(device, port) };
         record_port_diagnostic("ComVirtualFriendlyNameStatus", friendly_name_status as u32);
         println!("[com-virtual] COM{port} ready");
@@ -239,17 +267,22 @@ extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
 }
 
 /// 写入设备友好名称，便于设备管理器显示 COM 号。
+// 函数 write_friendly_name：编码或写入目标数据结构。
 unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
+    // 局部变量 pdo：保存当前处理步骤所需的中间值。
     let pdo = unsafe { call_unsafe_wdf_function_binding!(WdfDeviceWdmGetPhysicalDevice, device) };
     if pdo.is_null() {
         return STATUS_INVALID_PARAMETER;
     }
 
+    // 局部变量 friendly_name：保存名称、路径或文本配置值。
     let mut friendly_name = [0u16; 64];
     copy_wide(&mut friendly_name, "com-virtual (");
+    // 局部变量 port_name：保存名称、路径或文本配置值。
     let port_name = com_abi::virtual_port::format_port_number(port);
     append_wide(&mut friendly_name, &port_name);
     append_wide(&mut friendly_name, &[b')' as u16, 0]);
+    // 局部变量 length：保存长度、数量或容量限制。
     let length = friendly_name
         .iter()
         .position(|character| *character == 0)
@@ -268,8 +301,10 @@ unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
 }
 
 /// 通知父总线当前端口已完成启动，可以对外报告 Ready。
+// 函数 notify_bus_ready：封装对应处理步骤，并集中管理其状态与错误边界。
 fn notify_bus_ready(device: WDFDEVICE) -> NTSTATUS {
     unsafe {
+        // 局部变量 target：保存当前处理步骤所需的中间值。
         let target = call_unsafe_wdf_function_binding!(WdfDeviceGetIoTarget, device);
         call_unsafe_wdf_function_binding!(
             WdfIoTargetSendInternalIoctlSynchronously,
@@ -285,7 +320,9 @@ fn notify_bus_ready(device: WDFDEVICE) -> NTSTATUS {
 }
 
 /// 创建把未处理 PnP/电源请求转发给下层目标的队列。
+// 函数 create_forward_queue：创建并配置对应对象或设备资源。
 fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
+    // 局部变量 config：保存当前请求、上下文或配置状态。
     let mut config = WDF_IO_QUEUE_CONFIG {
         Size: WDF_IO_QUEUE_CONFIG_SIZE,
         DispatchType: _WDF_IO_QUEUE_DISPATCH_TYPE::WdfIoQueueDispatchParallel,
@@ -299,6 +336,7 @@ fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
         ..WDF_IO_QUEUE_CONFIG::default()
     };
     config.Settings.Parallel.NumberOfPresentedRequests = u32::MAX;
+    // 局部变量 queue：保存对应的系统资源或同步对象句柄。
     let mut queue: WDFQUEUE = null_mut();
     unsafe {
         call_unsafe_wdf_function_binding!(
@@ -311,20 +349,25 @@ fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
     }
 }
 
+// 函数 evt_file_create：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_file_create(_device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
     complete(request, STATUS_SUCCESS, 0);
 }
 
+// 函数 evt_file_close：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_file_close(_file: WDFFILEOBJECT) {}
 
+// 函数 evt_forward_read：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_forward_read(queue: WDFQUEUE, request: WDFREQUEST, _length: usize) {
     forward(queue, request);
 }
 
+// 函数 evt_forward_write：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_forward_write(queue: WDFQUEUE, request: WDFREQUEST, _length: usize) {
     forward(queue, request);
 }
 
+// 函数 evt_forward_ioctl：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_forward_ioctl(
     queue: WDFQUEUE,
     request: WDFREQUEST,
@@ -336,32 +379,40 @@ extern "C" fn evt_forward_ioctl(
     forward(queue, request);
 }
 
+// 函数 evt_forward_default：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_forward_default(queue: WDFQUEUE, request: WDFREQUEST) {
     forward(queue, request);
 }
 
 /// 将请求原样发送到默认下层 I/O 目标。
+// 函数 forward：将请求转发到下层设备或目标队列。
 fn forward(queue: WDFQUEUE, request: WDFREQUEST) {
     unsafe {
+        // 局部变量 device：保存对应的系统资源或同步对象句柄。
         let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
         forward_device(device, request);
     }
 }
 
 /// 从设备句柄取得默认目标并转发请求。
+// 函数 forward_device：将请求转发到下层设备或目标队列。
 fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
     unsafe {
         call_unsafe_wdf_function_binding!(WdfRequestFormatRequestUsingCurrentType, request);
+        // 局部变量 target：保存当前处理步骤所需的中间值。
         let target = call_unsafe_wdf_function_binding!(WdfDeviceGetIoTarget, device);
         record_port_diagnostic("ComVirtualTargetNull", target.is_null() as u32);
+        // 局部变量 options：保存当前请求、上下文或配置状态。
         let mut options = WDF_REQUEST_SEND_OPTIONS {
             Size: WDF_REQUEST_SEND_OPTIONS_SIZE,
             Flags: _WDF_REQUEST_SEND_OPTIONS_FLAGS::WDF_REQUEST_SEND_OPTION_SEND_AND_FORGET as u32,
             ..WDF_REQUEST_SEND_OPTIONS::default()
         };
+        // 局部变量 sent：保存当前处理步骤所需的中间值。
         let sent = call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, &mut options);
         record_port_diagnostic("ComVirtualRequestSent", sent as u32);
         if sent == 0 {
+            // 局部变量 status：保存操作返回的状态码或结果。
             let status = call_unsafe_wdf_function_binding!(WdfRequestGetStatus, request);
             record_port_diagnostic("ComVirtualSendStatus", status as u32);
             complete(request, status, 0);
@@ -369,26 +420,35 @@ fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
     }
 }
 
+// 函数 evt_device_cleanup：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_device_cleanup(object: WDFOBJECT) {
     unsafe {
+        // 局部变量 context：保存名称、路径或文本配置值。
         let context = get_port_fdo_context(object);
         if (*context).map_created != 0 {
+            // 局部变量 _：保存当前处理步骤所需的中间值。
             let _ = remove_serialcomm_map(object.cast(), (*context).port);
         }
     }
 }
 
 /// 从 PDO 实例 ID 解析并校验端口号。
+// 函数 read_port_number_from_init：读取并解析输入数据，返回校验后的结果。
 unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option<u16> {
+    // 局部变量 physical_device：保存对应的系统资源或同步对象句柄。
     let physical_device =
         unsafe { call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init) };
     record_port_diagnostic("ComVirtualPhysicalNull", physical_device.is_null() as u32);
     if physical_device.is_null() {
         return None;
     }
+    // 局部变量 instance_id：保存当前对象的编号、位置或唯一标识。
     let mut instance_id = [0u16; 256];
+    // 局部变量 length：保存长度、数量或容量限制。
     let mut length = 0u32;
+    // 局部变量 property_type：保存当前处理步骤所需的中间值。
     let mut property_type = 0u32;
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         wdk_sys::ntddk::IoGetDevicePropertyData(
             physical_device,
@@ -407,9 +467,11 @@ unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option
     if !nt_success(status) {
         return None;
     }
+    // 局部变量 used：保存当前处理步骤所需的中间值。
     let used = core::cmp::min(length as usize / 2, instance_id.len());
     record_port_diagnostic("ComVirtualPropertyChars", used as u32);
     for index in 0..4 {
+        // 局部变量 offset：保存当前对象的编号、位置或唯一标识。
         let offset = used.saturating_sub(4) + index;
         record_port_diagnostic(
             match index {
@@ -424,9 +486,11 @@ unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option
     // PnP prefixes a bus-generated path to the PDO instance ID, for example
     // `COMVIRTUAL\PORT\1&2BDD81E9&0&COM9`. Locate the final COM token rather
     // than splitting on the final backslash.
+    // 局部变量 start：保存当前处理步骤所需的中间值。
     let start = instance_id[..used].windows(3).rposition(|characters| {
         characters[0] == b'C' as u16 && characters[1] == b'O' as u16 && characters[2] == b'M' as u16
     })?;
+    // 局部变量 port_name：保存名称、路径或文本配置值。
     let mut port_name = [0u16; PORT_NAME_CHARS];
     for (target, source) in port_name.iter_mut().zip(&instance_id[start..used]) {
         *target = *source;
@@ -435,10 +499,14 @@ unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option
 }
 
 /// 将端口启动阶段诊断值写入服务 Parameters 键。
+// 函数 record_port_diagnostic：封装对应处理步骤，并集中管理其状态与错误边界。
 fn record_port_diagnostic(name: &str, value: u32) {
+    // 局部变量 service：保存对应的系统资源或同步对象句柄。
     let service = wide_null("com-virtual");
+    // 局部变量 value_name：保存名称、路径或文本配置值。
     let value_name = wide_null(name);
     unsafe {
+        // 局部变量 _：保存当前处理步骤所需的中间值。
         let _ = wdk_sys::ntddk::RtlWriteRegistryValue(
             RTL_REGISTRY_SERVICES,
             service.as_ptr(),
@@ -451,8 +519,11 @@ fn record_port_diagnostic(name: &str, value: u32) {
 }
 
 /// 写入设备的 PortName 注册表值。
+// 函数 write_port_name：编码或写入目标数据结构。
 unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
+    // 局部变量 key：保存名称、路径或文本配置值。
     let mut key: WDFKEY = null_mut();
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceOpenRegistryKey,
@@ -466,10 +537,15 @@ unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     if !nt_success(status) {
         return status;
     }
+    // 局部变量 value_buffer：保存当前处理的二进制数据或缓冲区。
     let value_buffer = wide_null("PortName");
+    // 局部变量 value_name：保存名称、路径或文本配置值。
     let mut value_name = unicode_string(&value_buffer);
+    // 局部变量 port_name：保存名称、路径或文本配置值。
     let port_name = com_abi::virtual_port::format_port_number(port);
+    // 局部变量 value：保存名称、路径或文本配置值。
     let mut value = unicode_string(&port_name);
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfRegistryAssignUnicodeString,
@@ -483,10 +559,15 @@ unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
 }
 
 /// 注册 `HARDWARE\DEVICEMAP\SERIALCOMM` 映射。
+// 函数 write_serialcomm_map：编码或写入目标数据结构。
 unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) -> NTSTATUS {
+    // 局部变量 subkey_buffer：保存当前处理的二进制数据或缓冲区。
     let subkey_buffer = wide_null("SERIALCOMM");
+    // 局部变量 subkey：保存名称、路径或文本配置值。
     let mut subkey = unicode_string(&subkey_buffer);
+    // 局部变量 key：保存名称、路径或文本配置值。
     let mut key: WDFKEY = null_mut();
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceOpenDevicemapKey,
@@ -500,9 +581,13 @@ unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) 
     if !nt_success(status) {
         return status;
     }
+    // 局部变量 value_buffer：保存当前处理的二进制数据或缓冲区。
     let value_buffer = serialcomm_value_name(port);
+    // 局部变量 value_name：保存名称、路径或文本配置值。
     let mut value_name = unicode_string(&value_buffer);
+    // 局部变量 value：保存名称、路径或文本配置值。
     let mut value = unicode_string(port_name);
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfRegistryAssignUnicodeString,
@@ -516,10 +601,15 @@ unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) 
 }
 
 /// 删除当前端口的 SERIALCOMM 映射。
+// 函数 remove_serialcomm_map：移除指定对象并清理关联状态。
 unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
+    // 局部变量 subkey_buffer：保存当前处理的二进制数据或缓冲区。
     let subkey_buffer = wide_null("SERIALCOMM");
+    // 局部变量 subkey：保存名称、路径或文本配置值。
     let mut subkey = unicode_string(&subkey_buffer);
+    // 局部变量 key：保存名称、路径或文本配置值。
     let mut key: WDFKEY = null_mut();
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceOpenDevicemapKey,
@@ -533,8 +623,11 @@ unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
     if !nt_success(status) {
         return status;
     }
+    // 局部变量 value_buffer：保存当前处理的二进制数据或缓冲区。
     let value_buffer = serialcomm_value_name(port);
+    // 局部变量 value_name：保存名称、路径或文本配置值。
     let mut value_name = unicode_string(&value_buffer);
+    // 局部变量 status：保存操作返回的状态码或结果。
     let status =
         unsafe { call_unsafe_wdf_function_binding!(WdfRegistryRemoveValue, key, &mut value_name) };
     unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
@@ -542,15 +635,19 @@ unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
 }
 
 /// 构造 SERIALCOMM 使用的设备值名称。
+// 函数 serialcomm_value_name：封装对应处理步骤，并集中管理其状态与错误边界。
 fn serialcomm_value_name(port: u16) -> [u16; 32] {
+    // 局部变量 value：保存名称、路径或文本配置值。
     let mut value = [0u16; 32];
     copy_wide(&mut value, "com-virtual-");
+    // 局部变量 port_name：保存名称、路径或文本配置值。
     let port_name = com_abi::virtual_port::format_port_number(port);
     append_wide(&mut value, &port_name);
     value
 }
 
 /// 以指定状态和返回长度完成 WDF 请求。
+// 函数 complete：完成挂起操作并回传状态和结果长度。
 fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
     unsafe {
         call_unsafe_wdf_function_binding!(
@@ -563,13 +660,16 @@ fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
 }
 
 /// 把 Rust 字符串转换为固定容量 UTF-16 NUL 结尾数组。
+// 函数 wide_null：封装对应处理步骤，并集中管理其状态与错误边界。
 fn wide_null(value: &str) -> [u16; 64] {
+    // 局部变量 output：保存当前处理的二进制数据或缓冲区。
     let mut output = [0u16; 64];
     copy_wide(&mut output, value);
     output
 }
 
 /// 在容量范围内复制 UTF-16 字符串并保留结尾 NUL。
+// 函数 copy_wide：复制或组合数据并生成完整结果。
 fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
     for (index, ch) in value.encode_utf16().take(N - 1).enumerate() {
         output[index] = ch;
@@ -577,7 +677,9 @@ fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
 }
 
 /// 把一个固定 UTF-16 片段追加到目标数组末尾。
+// 函数 append_wide：添加并登记指定对象。
 fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u16; M]) {
+    // 局部变量 cursor：保存当前处理步骤所需的中间值。
     let mut cursor = output.iter().position(|ch| *ch == 0).unwrap_or(N);
     for &ch in value {
         if ch == 0 || cursor == N - 1 {
@@ -589,7 +691,9 @@ fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u
 }
 
 /// 为现有 UTF-16 缓冲区构造借用式 UNICODE_STRING。
+// 函数 unicode_string：封装对应处理步骤，并集中管理其状态与错误边界。
 fn unicode_string(buffer: &[u16]) -> UNICODE_STRING {
+    // 局部变量 chars：保存当前处理步骤所需的中间值。
     let chars = buffer
         .iter()
         .position(|ch| *ch == 0)
