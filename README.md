@@ -1,12 +1,26 @@
-# laolaolulu.serialport
+## 简介
 
 `laolaolulu.serialport` 是一套面向 Windows x64 的串口监控与虚拟串口解决方案。项目包含
-KMDF 内核驱动、驱动安装包，以及 .NET 和 Rust 两套用户态 SDK。项目除架构设计，代码80%由AI完成，欢迎提各种需求issues；不是玩具项目，服务于 [通信调试仿真](https://github.com/laolaolulu/debug-comm) 项目
+KMDF 内核驱动、驱动安装包，以及 .NET 和 Rust 两套用户态 SDK。项目除架构设计，代码80%由AI完成，欢迎提各种需求issues；不是玩具项目，服务于 [通信调试仿真](https://github.com/laolaolulu/debug-comm) 项目；求windows驱动证书赞助；
 
 主要功能：
 
 - 不占用串口的前提下监控串口数据
 - 动态创建虚拟串口，并可以直接收发虚拟串口数据
+
+## 驱动安装
+
+由于目前无正式驱动证书，驱动安装以及使用过程中都需要进入测试模式，驱动安装时非测试模式时会提示重启然后自动进入测试模式；进入测试模式需要关闭`Secure Boot`BOIS配置项；
+
+### 手动安装
+
+- 下载 [Releases](https://github.com/laolaolulu/serialport/releases) 页面的`installer.zip`文件并解压
+- 右键管理员执行`install.cmd`完成驱动安装
+- 右键管理员执行`uninstall.cmd`完成驱动卸载
+
+### 自动安装
+
+- sdk初始化时会自动检测驱动是否安装，并自动安装
 
 ## 项目结构
 
