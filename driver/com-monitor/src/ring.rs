@@ -12,7 +12,7 @@ use wdk_sys::{
     WDF_NO_OBJECT_ATTRIBUTES, WDFMEMORY, WDFSPINLOCK, call_unsafe_wdf_function_binding,
 };
 
-use crate::abi::{
+use com_abi::monitor::{
     Direction, EVENT_FLAG_READER_OVERFLOW, EVENT_FLAG_TRUNCATED, EVENT_MAGIC, EventHeader,
     MAX_MONITORED_PORTS, MAX_PAYLOAD, PortList, PortStatus, format_port_name,
 };
@@ -234,7 +234,7 @@ impl EventRing {
 
         let header = EventHeader {
             magic: EVENT_MAGIC,
-            abi_version: crate::abi::ABI_VERSION,
+            abi_version: com_abi::monitor::ABI_VERSION,
             header_size: EventHeader::size(),
             record_size: record_size as u32,
             flags,

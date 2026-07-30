@@ -2,9 +2,9 @@
 resolver = "2"
 members = [
     "com-monitor",
-    "com-virtual-abi",
-    "com-virtual-bus",
-    "com-virtual-port",
+    "com-abi",
+    "com-tool",
+    "com-virtual",
 ]
 
 [workspace.package]
@@ -17,7 +17,7 @@ publish = false
 [workspace.dependencies]
 paste = "1.0.15"
 com-monitor-core = { path = "com-monitor" }
-com-virtual-abi = { path = "com-virtual-abi" }
+com-abi = { path = "com-abi" }
 wdk = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
 wdk-panic = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
 wdk-sys = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }

@@ -9,11 +9,11 @@ use wdk_sys::{
     WDFDEVICE_INIT, WDFDRIVER, WDFKEY, WDFOBJECT, call_unsafe_wdf_function_binding,
 };
 
-use crate::abi::{PORT_NAME_CHARS, parse_port_index};
 use crate::ring::EVENT_RING;
 use crate::wdf_compat::ObjectAttributes;
 use crate::wdf_context::context_type_info;
 use crate::{get_filter_device_context, io};
+use com_abi::monitor::{PORT_NAME_CHARS, parse_port_index};
 
 crate::wdf_size_const!(
     WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,

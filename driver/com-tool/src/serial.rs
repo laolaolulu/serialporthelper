@@ -1,6 +1,6 @@
 //! Layout-compatible subset of ntddser.h used by System.IO.Ports.
 
-use com_virtual_abi::ctl_code;
+use com_abi::virtual_port::ctl_code;
 
 pub const FILE_DEVICE_SERIAL_PORT: u32 = 0x001b;
 const METHOD_BUFFERED: u32 = 0;

@@ -14,15 +14,15 @@ use wdk_sys::{
     call_unsafe_wdf_function_binding,
 };
 
-use crate::abi::{
-    ABI_VERSION, EventHeader, IOCTL_ADD_PORT, IOCTL_GET_VERSION, IOCTL_QUERY_PORTS,
-    IOCTL_REMOVE_PORT, MAX_MONITORED_PORTS, MAX_PAYLOAD, PortList, PortName, Version,
-    parse_port_index,
-};
 use crate::ring::EVENT_RING;
 use crate::wdf_compat::ObjectAttributes;
 use crate::wdf_context::context_type_info;
 use crate::{complete_request, get_client_context, record_init_status};
+use com_abi::monitor::{
+    ABI_VERSION, EventHeader, IOCTL_ADD_PORT, IOCTL_GET_VERSION, IOCTL_QUERY_PORTS,
+    IOCTL_REMOVE_PORT, MAX_MONITORED_PORTS, MAX_PAYLOAD, PortList, PortName, Version,
+    parse_port_index,
+};
 
 crate::wdf_size_const!(WDF_IO_QUEUE_CONFIG_SIZE, WDF_IO_QUEUE_CONFIG);
 crate::wdf_size_const!(WDF_FILEOBJECT_CONFIG_SIZE, WDF_FILEOBJECT_CONFIG);

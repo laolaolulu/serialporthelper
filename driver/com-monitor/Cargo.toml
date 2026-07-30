@@ -11,6 +11,7 @@ publish.workspace = true
 crate-type = ["rlib"]
 
 [dependencies]
+com-abi.workspace = true
 paste.workspace = true
 wdk.workspace = true
 wdk-panic.workspace = true

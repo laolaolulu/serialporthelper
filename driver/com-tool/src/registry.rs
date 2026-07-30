@@ -1,7 +1,7 @@
 use core::cell::UnsafeCell;
 use core::ptr::null_mut;
 
-use com_virtual_abi::{MAX_PORTS, PortList, PortState, PortStatus};
+use com_abi::virtual_port::{MAX_PORTS, PortList, PortState, PortStatus};
 use wdk_sys::{
     FILE_READ_ATTRIBUTES, NTSTATUS, PDEVICE_OBJECT, PFILE_OBJECT, STATUS_DEVICE_NOT_READY,
     STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_PARAMETER, STATUS_NOT_FOUND,
@@ -249,7 +249,7 @@ unsafe fn port_link_in_use(port: u16) -> bool {
         buffer[index] = ch;
     }
     let mut cursor = prefix.encode_utf16().count();
-    for &ch in &com_virtual_abi::format_port_number(port) {
+    for &ch in &com_abi::virtual_port::format_port_number(port) {
         if ch == 0 {
             break;
         }

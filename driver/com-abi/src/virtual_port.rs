@@ -1,6 +1,4 @@
-#![no_std]
-
-//! Stable ABI shared by the two drivers and Win32 control clients.
+//! Virtual-port ABI shared by the bus, port driver, and Win32 clients.
 
 pub const ABI_VERSION: u16 = 1;
 pub const FRAME_MAGIC: u32 = u32::from_le_bytes(*b"CVRT");

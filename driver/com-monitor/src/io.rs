@@ -12,9 +12,9 @@ use wdk_sys::{
     call_unsafe_wdf_function_binding,
 };
 
-use crate::abi::{Direction, MAX_PAYLOAD};
 use crate::ring::EVENT_RING;
 use crate::{complete_request, get_filter_device_context, get_request_context};
+use com_abi::monitor::{Direction, MAX_PAYLOAD};
 
 crate::wdf_size_const!(WDF_IO_QUEUE_CONFIG_SIZE, WDF_IO_QUEUE_CONFIG);
 crate::wdf_size_const!(WDF_REQUEST_SEND_OPTIONS_SIZE, WDF_REQUEST_SEND_OPTIONS);

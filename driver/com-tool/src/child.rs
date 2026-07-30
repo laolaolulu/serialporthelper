@@ -2,16 +2,15 @@ use core::cmp::min;
 use core::mem::size_of;
 use core::ptr::{copy_nonoverlapping, null_mut};
 
-use com_virtual_abi::PORT_RX_CAPACITY;
+use com_abi::virtual_port::PORT_RX_CAPACITY;
 use wdk::{nt_success, println};
 use wdk_sys::{
     _POOL_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, NTSTATUS,
-    PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_BUSY,
-    STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES,
-    STATUS_SUCCESS, UNICODE_STRING, WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER,
-    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE,
-    WDFDEVICE_INIT, WDFFILEOBJECT, WDFMEMORY, WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK,
-    call_unsafe_wdf_function_binding,
+    PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_BUSY, STATUS_INVALID_DEVICE_REQUEST,
+    STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES, STATUS_SUCCESS, UNICODE_STRING,
+    WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER, WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG,
+    WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE, WDFDEVICE_INIT, WDFFILEOBJECT, WDFMEMORY,
+    WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK, call_unsafe_wdf_function_binding,
 };
 
 use crate::serial::*;
@@ -74,7 +73,7 @@ pub unsafe extern "C" fn evt_child_create(
     }
 
     let mut instance_buffer = [0u16; 64];
-    let formatted_port = com_virtual_abi::format_port_number(description.port);
+    let formatted_port = com_abi::virtual_port::format_port_number(description.port);
     for (target, source) in instance_buffer.iter_mut().zip(formatted_port) {
         *target = source;
     }
@@ -88,7 +87,7 @@ pub unsafe extern "C" fn evt_child_create(
     }
 
     let mut text_buffer = [0u16; 64];
-    let formatted_port = com_virtual_abi::format_port_number(description.port);
+    let formatted_port = com_abi::virtual_port::format_port_number(description.port);
     for (target, source) in text_buffer.iter_mut().zip(formatted_port) {
         *target = source;
     }
@@ -427,7 +426,7 @@ unsafe fn complete_one_read(
 }
 
 pub unsafe fn complete_pending_writes_all() {
-    for port in 1..=com_virtual_abi::MAX_PORTS as u16 {
+    for port in 1..=com_abi::virtual_port::MAX_PORTS as u16 {
         if let Some(device) = unsafe { crate::registry::PORTS.child(port) } {
             let context = unsafe { crate::get_child_context(device as WDFOBJECT) };
             unsafe { complete_pending_writes(context) };
@@ -436,7 +435,7 @@ pub unsafe fn complete_pending_writes_all() {
 }
 
 pub unsafe fn signal_tx_empty_ports() {
-    for port in 1..=com_virtual_abi::MAX_PORTS as u16 {
+    for port in 1..=com_abi::virtual_port::MAX_PORTS as u16 {
         if unsafe { crate::outbound::OUTBOUND.queued_for_port(port) } != 0 {
             continue;
         }
@@ -575,7 +574,7 @@ extern "C" fn evt_serial_ioctl(
         let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
         let context = crate::get_child_context(device as WDFOBJECT);
         match code {
-            com_virtual_abi::IOCTL_INTERNAL_PORT_READY => {
+            com_abi::virtual_port::IOCTL_INTERNAL_PORT_READY => {
                 crate::registry::PORTS.mark_ready((*context).port, (*context).instance_id);
                 complete(request, STATUS_SUCCESS, 0);
             }

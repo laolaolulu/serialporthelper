@@ -7,7 +7,7 @@ Windows 10 1903+ x64 驱动：
   两套 Win32 控制设备；
 - `com-virtual`：虚拟串口的 Ports 类功能驱动。
 
-`com-monitor-core` 和 `com-virtual-abi` 是静态链接到驱动的内部库，不生成
+`com-monitor-core` 和 `com-abi` 是静态链接到驱动的内部库，不生成
 `.sys`。
 所有驱动使用 KMDF 1.25，`windows-drivers-rs` 固定在提交
 `66223e9310a2fd1e9755c064228f4abd62a8c21f`。
@@ -16,21 +16,23 @@ Windows 10 1903+ x64 驱动：
 
 ```text
 .
-├── com-monitor                 # com-tool 的监控核心
-├── com-virtual-abi
-├── com-virtual-bus             # 生成 com_tool.sys
-├── com-virtual-port            # 生成 com_virtual.sys
-├── com_tool.inx
-├── com_virtual.inx
-├── build.ps1
-├── sign-test.ps1
-├── include
-├── docs
-└── target
+├── .cargo\config.toml          # x64 MSVC 构建目标配置
+├── com-monitor                 # com-tool 的串口监控核心
+├── com-abi                     # monitor 与虚拟串口共享 ABI
+├── com-tool                    # 生成 com_tool.sys
+├── com-virtual                 # 生成 com_virtual.sys
+├── com_tool.inx                # com-tool 驱动安装模板
+├── com_virtual.inx             # com-virtual 驱动安装模板
+├── build.ps1                   # 检查、构建和打包入口
+├── sign-test.ps1               # 测试签名入口
+├── Cargo.toml                  # Rust workspace 配置
+├── Cargo.lock                  # 锁定的 Rust 依赖
+├── Makefile.toml               # cargo-make 任务
+└── README.md
 ```
 
-monitor 的接口、实现和验证说明见 `docs\monitor.md`；虚拟串口的完整帧格式和
-调用约束见 `docs\protocol.md`。
+monitor ABI 定义位于 `com-abi\src\monitor.rs`，虚拟串口 ABI 定义位于
+`com-abi\src\virtual_port.rs`。
 
 ## 构建与打包
 
@@ -52,18 +54,33 @@ cargo make driver-package
 cargo make sign-test
 ```
 
-统一构建会生成两个 `.sys`、验证两个 INF 并生成两个 catalog，输出布局保持为：
+统一构建会生成两个 `.sys`、从根目录的两个 `.inx` 生成并验证 INF，随后生成两个
+catalog。输出目录为：
 
 ```text
 C:\SerialPortHelper\installer
 ```
 
-构建脚本还会把 `include\com_virtual.h` 和 `docs\protocol.md` 复制到统一安装包。
+主要输出文件：
+
+```text
+installer
+├── com_tool.sys
+├── com_tool.inf
+├── com_tool.cat
+├── com_virtual.sys
+├── com_virtual.inf
+└── com_virtual.cat
+```
+
+`-CheckOnly` 只运行 Cargo workspace 检查，不生成或更新安装包。完整构建会调用
+StampInf、InfVerif 和 Inf2Cat；可在调试时使用 `-SkipInfVerif` 或 `-SkipInf2Cat`
+跳过对应步骤。
 
 ## 测试签名
 
 `sign-test.ps1` 默认读取固定测试私钥
-`installer\com-monitor-test.pfx`，一次签署：
+`..\installer\com-monitor-test.pfx`，一次签署：
 
 - `com_tool.cat`
 - `com_virtual.cat`
@@ -78,7 +95,7 @@ PFX 密码不写入脚本，签名时通过安全提示、`-PfxPassword` 或
 `SERIAL_PORT_HELPER_PFX_PASSWORD` CI 环境变量提供。也可以通过
 `-Thumbprint` 改用当前用户 `Personal` 证书库中的私钥。
 
-公开证书保存在 `installer\driver-test.cer`。测试机仍须信任该证书并以
+公开证书保存在 `..\installer\driver-test.cer`。测试机仍须信任该证书并以
 Test Signing 模式启动。
 
 ## 安装与卸载
@@ -90,7 +107,7 @@ C:\SerialPortHelper\installer\install.ps1
 C:\SerialPortHelper\installer\uninstall.ps1
 ```
 
-统一安装器会验证三个 CAT 使用同一签名者，并只导入匹配的公共 `.cer` 到本机
+统一安装器会验证两个 CAT 使用同一签名者，并只导入匹配的公共 `.cer` 到本机
 Root 和 TrustedPublisher，不复制或导入 PFX 私钥。
 
 ## Win32 API 使用说明
@@ -114,8 +131,8 @@ CreateFileW
     └── CloseHandle：释放设备句柄
 ```
 
-本节只介绍 Win32 API 的使用方法，不定义额外的 C SDK。IOCTL、结构体和帧格式以
-`include\com_virtual.h`、`docs\monitor.md` 和 `docs\protocol.md` 为准。
+本节只介绍 Win32 API 的使用方法，不定义额外的 C SDK。驱动实现的 ABI 以
+`com-abi\src\monitor.rs` 和 `com-abi\src\virtual_port.rs` 为准。
 
 ### CreateFileW
 
@@ -527,7 +544,7 @@ NTSTATUS 会由 Windows I/O Manager 映射为对应 Win32 错误码。
 
 ## 虚拟串口接口补充
 
-公共 ABI 位于 `include\com_virtual.h`：
+虚拟串口公共 ABI 源码位于 `com-abi\src\virtual_port.rs`，包含：
 
 - `GET_VERSION`
 - `CLAIM_DATA_CHANNEL`

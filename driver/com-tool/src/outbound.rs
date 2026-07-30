@@ -3,7 +3,7 @@ use core::cmp::min;
 use core::mem::size_of;
 use core::ptr::{copy, copy_nonoverlapping, null_mut};
 
-use com_virtual_abi::{
+use com_abi::virtual_port::{
     ABI_VERSION, Direction, FRAME_FLAG_BEGIN, FRAME_FLAG_CONTINUE, FRAME_FLAG_END, FRAME_MAGIC,
     FrameHeader, MAX_FRAME_PAYLOAD, OUTBOUND_SLOT_COUNT, align8,
 };

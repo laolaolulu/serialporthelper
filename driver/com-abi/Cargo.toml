@@ -1,5 +1,5 @@
 [package]
-name = "com-virtual-abi"
+name = "com-abi"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

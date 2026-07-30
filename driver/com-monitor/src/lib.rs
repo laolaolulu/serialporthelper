@@ -5,7 +5,6 @@
 
 #![no_std]
 
-mod abi;
 mod control;
 mod device;
 mod io;

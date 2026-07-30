@@ -13,17 +13,16 @@ extern crate wdk_panic;
 
 use core::ptr::null_mut;
 
-use com_virtual_abi::{IOCTL_INTERNAL_PORT_READY, PORT_NAME_CHARS, parse_port_number};
+use com_abi::virtual_port::{IOCTL_INTERNAL_PORT_READY, PORT_NAME_CHARS, parse_port_number};
 use wdk::{nt_success, println};
 use wdk_sys::{
     _WDF_DEVICE_IO_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE,
-    _WDF_REQUEST_SEND_OPTIONS_FLAGS, _WDF_TRI_STATE,
-    DEVPROP_TYPE_STRING, DEVPROPKEY, DRIVER_OBJECT, KEY_SET_VALUE, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
+    _WDF_REQUEST_SEND_OPTIONS_FLAGS, _WDF_TRI_STATE, DEVPROP_TYPE_STRING, DEVPROPKEY,
+    DRIVER_OBJECT, KEY_SET_VALUE, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
     PLUGPLAY_REGKEY_DEVICE, REG_DWORD, RTL_REGISTRY_SERVICES, STATUS_INVALID_PARAMETER,
-    STATUS_SUCCESS, UNICODE_STRING, WDF_DRIVER_CONFIG,
-    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFDEVICE,
-    WDFDEVICE_INIT, WDFDRIVER, WDFFILEOBJECT, WDFKEY, WDFOBJECT,
-    WDF_PNPPOWER_EVENT_CALLBACKS, WDFQUEUE, WDFREQUEST, WDF_REQUEST_SEND_OPTIONS,
+    STATUS_SUCCESS, UNICODE_STRING, WDF_DRIVER_CONFIG, WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG,
+    WDF_NO_OBJECT_ATTRIBUTES, WDF_PNPPOWER_EVENT_CALLBACKS, WDF_REQUEST_SEND_OPTIONS, WDFDEVICE,
+    WDFDEVICE_INIT, WDFDRIVER, WDFFILEOBJECT, WDFKEY, WDFOBJECT, WDFQUEUE, WDFREQUEST,
     call_unsafe_wdf_function_binding,
 };
 
@@ -202,7 +201,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     }
     record_port_diagnostic("ComVirtualStage", 4);
 
-    let port_name = com_virtual_abi::format_port_number(port);
+    let port_name = com_abi::virtual_port::format_port_number(port);
     let mut link_buffer = [0u16; 32];
     copy_wide(&mut link_buffer, r"\DosDevices\");
     append_wide(&mut link_buffer, &port_name);
@@ -250,7 +249,7 @@ unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
 
     let mut friendly_name = [0u16; 64];
     copy_wide(&mut friendly_name, "com-virtual (");
-    let port_name = com_virtual_abi::format_port_number(port);
+    let port_name = com_abi::virtual_port::format_port_number(port);
     append_wide(&mut friendly_name, &port_name);
     append_wide(&mut friendly_name, &[b')' as u16, 0]);
     let length = friendly_name
@@ -358,8 +357,7 @@ fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
             Flags: _WDF_REQUEST_SEND_OPTIONS_FLAGS::WDF_REQUEST_SEND_OPTION_SEND_AND_FORGET as u32,
             ..WDF_REQUEST_SEND_OPTIONS::default()
         };
-        let sent =
-            call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, &mut options);
+        let sent = call_unsafe_wdf_function_binding!(WdfRequestSend, request, target, &mut options);
         record_port_diagnostic("ComVirtualRequestSent", sent as u32);
         if sent == 0 {
             let status = call_unsafe_wdf_function_binding!(WdfRequestGetStatus, request);
@@ -379,9 +377,8 @@ extern "C" fn evt_device_cleanup(object: WDFOBJECT) {
 }
 
 unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option<u16> {
-    let physical_device = unsafe {
-        call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init)
-    };
+    let physical_device =
+        unsafe { call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init) };
     record_port_diagnostic("ComVirtualPhysicalNull", physical_device.is_null() as u32);
     if physical_device.is_null() {
         return None;
@@ -424,13 +421,9 @@ unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option
     // PnP prefixes a bus-generated path to the PDO instance ID, for example
     // `COMVIRTUAL\PORT\1&2BDD81E9&0&COM9`. Locate the final COM token rather
     // than splitting on the final backslash.
-    let start = instance_id[..used]
-        .windows(3)
-        .rposition(|characters| {
-            characters[0] == b'C' as u16
-                && characters[1] == b'O' as u16
-                && characters[2] == b'M' as u16
-        })?;
+    let start = instance_id[..used].windows(3).rposition(|characters| {
+        characters[0] == b'C' as u16 && characters[1] == b'O' as u16 && characters[2] == b'M' as u16
+    })?;
     let mut port_name = [0u16; PORT_NAME_CHARS];
     for (target, source) in port_name.iter_mut().zip(&instance_id[start..used]) {
         *target = *source;
@@ -470,7 +463,7 @@ unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     }
     let value_buffer = wide_null("PortName");
     let mut value_name = unicode_string(&value_buffer);
-    let port_name = com_virtual_abi::format_port_number(port);
+    let port_name = com_abi::virtual_port::format_port_number(port);
     let mut value = unicode_string(&port_name);
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
@@ -544,7 +537,7 @@ unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
 fn serialcomm_value_name(port: u16) -> [u16; 32] {
     let mut value = [0u16; 32];
     copy_wide(&mut value, "com-virtual-");
-    let port_name = com_virtual_abi::format_port_number(port);
+    let port_name = com_abi::virtual_port::format_port_number(port);
     append_wide(&mut value, &port_name);
     value
 }

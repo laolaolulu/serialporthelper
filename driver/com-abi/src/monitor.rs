@@ -1,4 +1,4 @@
-//! Stable binary interface shared with Win32 clients.
+//! Serial-monitor ABI shared with Win32 clients.
 
 pub const ABI_VERSION: u16 = 1;
 pub const EVENT_MAGIC: u32 = u32::from_le_bytes(*b"CMON");

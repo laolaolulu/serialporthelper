@@ -21,12 +21,11 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use wdk::{nt_success, println};
 use wdk_sys::{
-    DEVICE_REGISTRY_PROPERTY, DRIVER_OBJECT, KEY_READ, NTSTATUS, PCUNICODE_STRING,
-    PDRIVER_OBJECT, PLUGPLAY_REGKEY_DEVICE, REG_DWORD, RTL_REGISTRY_SERVICES,
-    STATUS_INVALID_PARAMETER, STATUS_SUCCESS, UNICODE_STRING, WDF_CHILD_LIST_CONFIG,
-    WDF_DRIVER_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE, WDFDEVICE_INIT,
-    WDFDRIVER, WDFKEY, WDFMEMORY, WDFQUEUE, WDFREQUEST, WDFSPINLOCK,
-    call_unsafe_wdf_function_binding,
+    DEVICE_REGISTRY_PROPERTY, DRIVER_OBJECT, KEY_READ, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT,
+    PLUGPLAY_REGKEY_DEVICE, REG_DWORD, RTL_REGISTRY_SERVICES, STATUS_INVALID_PARAMETER,
+    STATUS_SUCCESS, UNICODE_STRING, WDF_CHILD_LIST_CONFIG, WDF_DRIVER_CONFIG,
+    WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE, WDFDEVICE_INIT, WDFDRIVER, WDFKEY,
+    WDFMEMORY, WDFQUEUE, WDFREQUEST, WDFSPINLOCK, call_unsafe_wdf_function_binding,
 };
 
 use crate::serial::SerialSettings;
@@ -215,9 +214,8 @@ fn device_property_contains(
     property: DEVICE_REGISTRY_PROPERTY::Type,
     expected: &str,
 ) -> bool {
-    let physical_device = unsafe {
-        call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init)
-    };
+    let physical_device =
+        unsafe { call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init) };
     if physical_device.is_null() {
         return false;
     }

@@ -2,7 +2,7 @@ use core::mem::size_of;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use com_virtual_abi::{
+use com_abi::virtual_port::{
     ABI_VERSION, AddPortRequest, AddPortResult, FrameHeader, IOCTL_ADD_PORT,
     IOCTL_CLAIM_DATA_CHANNEL, IOCTL_GET_VERSION, IOCTL_QUERY_PORTS, IOCTL_REMOVE_PORT,
     MAX_FRAME_PAYLOAD, MAX_PORTS, OUTBOUND_SLOT_COUNT, PORT_RX_CAPACITY, PortList, PortState,
