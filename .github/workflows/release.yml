@@ -76,9 +76,80 @@ jobs:
           cargo install cargo-make --locked
           cargo install cargo-edit --locked
 
+      - name: Set up Windows Driver Kit
+        run: |
+          $sdkVersion = '10.0.26100'
+          $versions = (Invoke-RestMethod `
+              'https://api.nuget.org/v3-flatcontainer/microsoft.windows.wdk.x64/index.json').versions
+          $wdkVersion = $versions |
+              Where-Object { $_ -like "$sdkVersion.*" } |
+              Sort-Object { [Version]$_ } |
+              Select-Object -Last 1
+          if (-not $wdkVersion) {
+              throw "No WDK NuGet package was found for $sdkVersion."
+          }
+
+          $packagesRoot = Join-Path $env:RUNNER_TEMP 'wdk-packages'
+          nuget install Microsoft.Windows.WDK.x64 `
+              -Version $wdkVersion `
+              -OutputDirectory $packagesRoot `
+              -NonInteractive
+          if ($LASTEXITCODE -ne 0) {
+              throw "WDK NuGet installation failed with exit code $LASTEXITCODE."
+          }
+
+          $wdk = Get-ChildItem $packagesRoot -Directory |
+              Where-Object Name -EQ "Microsoft.Windows.WDK.x64.$wdkVersion" |
+              Select-Object -First 1
+          $sdk = Get-ChildItem $packagesRoot -Directory |
+              Where-Object Name -Match `
+                  "^Microsoft\.Windows\.SDK\.CPP\.$sdkVersion\.\d+$" |
+              Select-Object -First 1
+          if (-not $wdk -or -not $sdk) {
+              throw 'The WDK or matching architecture-neutral SDK package is missing.'
+          }
+
+          @{
+              Version_Number = "$sdkVersion.0"
+              WindowsSdkBinPath = Join-Path $sdk.FullName 'c\bin'
+              WDKContentRoot = Join-Path $wdk.FullName 'c'
+              WDKBinRoot = Join-Path $wdk.FullName "c\bin\$sdkVersion.0"
+              WDKToolRoot = Join-Path $wdk.FullName "c\tools\$sdkVersion.0"
+              NugetPackagesRoot = $packagesRoot
+              FullVersionNumber = $wdkVersion
+          }.GetEnumerator() | ForEach-Object {
+              "$($_.Key)=$($_.Value)" >> $env:GITHUB_ENV
+          }
+
+          $libClang = 'C:\Program Files\LLVM\bin\libclang.dll'
+          if (-not (Test-Path $libClang)) {
+              throw 'The GitHub runner does not contain x64 libclang.dll.'
+          }
+          "LIBCLANG_PATH=$(Split-Path -Parent $libClang)" >> $env:GITHUB_ENV
+
       - name: Build and test-sign drivers
         working-directory: driver
-        run: cargo make sign-test
+        run: |
+          cargo make package-driver-flow --locked --profile release `
+              --target x86_64-pc-windows-msvc --workspace
+          if ($LASTEXITCODE -ne 0) {
+              throw "windows-drivers-rs packaging failed with exit code $LASTEXITCODE."
+          }
+
+          $outputRoot = Join-Path $env:GITHUB_WORKSPACE `
+              'driver\target\x86_64-pc-windows-msvc\release'
+          $installerRoot = Join-Path $env:GITHUB_WORKSPACE 'installer'
+          foreach ($driverName in @('com_tool', 'com_virtual')) {
+              $packageRoot = Join-Path $outputRoot "${driverName}_package"
+              foreach ($extension in @('sys', 'inf', 'cat')) {
+                  Copy-Item -LiteralPath `
+                      (Join-Path $packageRoot "$driverName.$extension") `
+                      -Destination $installerRoot -Force
+              }
+          }
+          Copy-Item -LiteralPath `
+              (Join-Path $outputRoot 'com_tool_package\WDRLocalTestCert.cer') `
+              -Destination $installerRoot -Force
 
       - name: Prepare SDK driver assets
         run: |

@@ -35,13 +35,21 @@ Windows 10 1903+ x64 驱动：
 
 ## 构建与打包
 
-要求 Rust MSVC、LLVM、Visual Studio Build Tools、Windows SDK/WDK 和
-`x86_64-pc-windows-msvc` target：
+要求 Rust MSVC、LLVM、Visual Studio Build Tools、版本完全匹配的 Windows SDK/WDK
+和 `x86_64-pc-windows-msvc` target。构建脚本不会混用不同版本的头文件：
 
 ```powershell
 cargo make driver-check
 cargo make driver-package
 cargo make sign-test
+```
+
+GitHub Release 与 `windows-drivers-rs` 官方 CI 一致，通过 NuGet 获取匹配的 WDK/SDK
+并设置 WDK 环境变量，然后执行标准工作区任务：
+
+```powershell
+cargo make package-driver-flow --locked --profile release `
+    --target x86_64-pc-windows-msvc --workspace
 ```
 
 构建流程保持为四步：Cargo 编译两个驱动、复制并改名为 `.sys`、使用 StampInf/InfVerif

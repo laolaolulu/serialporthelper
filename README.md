@@ -136,6 +136,6 @@ flowchart TB
 - x64 系统。
 - 驱动当前使用 KMDF 1.25。
 - 构建驱动需要 Rust MSVC toolchain、LLVM、Visual Studio Build Tools、
-  Windows SDK/WDK 和 `x86_64-pc-windows-msvc` target。
+  版本完全匹配的 Windows SDK/WDK 和 `x86_64-pc-windows-msvc` target。
 - 使用测试签名驱动时，Windows 必须以 Test Signing 模式启动。
 

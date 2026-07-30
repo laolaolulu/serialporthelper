@@ -1,3 +1,5 @@
+//! 保存普通串口应用写出的数据，供 com-virtual 控制通道按帧读取。
+
 use core::cell::UnsafeCell;
 use core::cmp::min;
 use core::mem::size_of;
@@ -15,24 +17,38 @@ use wdk_sys::{
     WDF_NO_OBJECT_ATTRIBUTES, WDFMEMORY, WDFSPINLOCK, call_unsafe_wdf_function_binding,
 };
 
+/// 单个环形槽位的固定容量，包含帧头、最大载荷和 8 字节对齐填充。
 const SLOT_SIZE: usize = align8(size_of::<FrameHeader>() + MAX_FRAME_PAYLOAD);
+/// 预分配非分页环形缓冲区的总字节数。
 const RING_SIZE: usize = OUTBOUND_SLOT_COUNT * SLOT_SIZE;
+/// 标识环形缓冲区非分页内存的四字符池标签。
 const RING_TAG: ULONG = u32::from_be_bytes(*b"trvC");
 
+/// 由自旋锁保护的发送环形队列状态。
 struct RingState {
+    /// 拥有缓冲区生命周期的 WDF 内存对象。
     memory: WDFMEMORY,
+    /// 指向 `memory` 数据区的首地址。
     buffer: *mut u8,
+    /// 保护游标、计数器和槽位内容。
     lock: WDFSPINLOCK,
+    /// 下一条待读帧的槽位索引。
     head: usize,
+    /// 当前已占用槽位数。
     count: usize,
+    /// 下一帧使用的全局序号。
     next_sequence: u64,
+    /// 下一次串口写操作使用的重组标识。
     next_write_id: u64,
 }
 
+/// 可由多个 KMDF 回调共享的固定容量发送环。
 pub struct OutboundRing(UnsafeCell<RingState>);
+// SAFETY：所有共享字段和缓冲区内容都在内部自旋锁下访问。
 unsafe impl Sync for OutboundRing {}
 
 impl OutboundRing {
+    /// 构造尚未分配内存和自旋锁的静态初始状态。
     pub const fn uninitialized() -> Self {
         Self(UnsafeCell::new(RingState {
             memory: null_mut(),
@@ -45,6 +61,7 @@ impl OutboundRing {
         }))
     }
 
+    /// 分配非分页槽位内存并创建保护队列的自旋锁。
     pub unsafe fn initialize(&self) -> NTSTATUS {
         let mut memory: WDFMEMORY = null_mut();
         let mut buffer: PVOID = null_mut();
@@ -81,6 +98,7 @@ impl OutboundRing {
         STATUS_SUCCESS
     }
 
+    /// 将一次串口写操作切分成一个或多个 ABI 帧并原子入队。
     pub unsafe fn push(&self, port: u16, payload: *const u8, length: usize) -> NTSTATUS {
         let chunks = if length == 0 {
             1
@@ -155,6 +173,7 @@ impl OutboundRing {
         STATUS_SUCCESS
     }
 
+    /// 把尽可能多的完整帧复制到调用方缓冲区并推进读游标。
     pub unsafe fn pop_into(
         &self,
         output: *mut u8,
@@ -191,6 +210,7 @@ impl OutboundRing {
         }
     }
 
+    /// 统计指定端口尚未被控制端读取的载荷字节数。
     pub unsafe fn queued_for_port(&self, port: u16) -> u32 {
         unsafe { self.acquire() };
         let state = unsafe { &*self.0.get() };
@@ -211,6 +231,7 @@ impl OutboundRing {
         total
     }
 
+    /// 原地压缩队列，删除属于指定端口的全部帧。
     pub unsafe fn clear_port(&self, port: u16) {
         unsafe { self.acquire() };
         let state = unsafe { &mut *self.0.get() };
@@ -234,12 +255,15 @@ impl OutboundRing {
         unsafe { self.release() };
     }
 
+    /// 获取发送环自旋锁。
     unsafe fn acquire(&self) {
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, (*self.0.get()).lock) };
     }
+    /// 释放发送环自旋锁。
     unsafe fn release(&self) {
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockRelease, (*self.0.get()).lock) };
     }
 }
 
+/// 驱动生命周期内唯一的虚拟串口发送环。
 pub static OUTBOUND: OutboundRing = OutboundRing::uninitialized();

@@ -28,29 +28,6 @@ if ([string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH) -or
     $env:LIBCLANG_PATH = Split-Path -Parent $LibClang
 }
 
-# 某些独立 WDK 只有 km 头文件，缺少配套 shared/ucrt；此时补入最新完整 SDK。
-$KitsInclude = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include'
-$WdkHeaders = Get-ChildItem $KitsInclude -Directory |
-    Where-Object { Test-Path (Join-Path $_.FullName 'km\crt') } |
-    Sort-Object { [version]$_.Name } -Descending |
-    Select-Object -First 1
-if ($WdkHeaders -and
-    -not (Test-Path (Join-Path $WdkHeaders.FullName 'shared\specstrings.h'))) {
-    $SdkHeaders = Get-ChildItem $KitsInclude -Directory |
-        Where-Object {
-            (Test-Path (Join-Path $_.FullName 'shared\specstrings.h')) -and
-            (Test-Path (Join-Path $_.FullName 'ucrt'))
-        } |
-        Sort-Object { [version]$_.Name } -Descending |
-        Select-Object -First 1
-    if (-not $SdkHeaders) {
-        throw 'No complete Windows SDK headers were found for the installed WDK.'
-    }
-    $ExtraIncludes = "-I`"$($SdkHeaders.FullName)\shared`" -I`"$($SdkHeaders.FullName)\ucrt`""
-    $env:BINDGEN_EXTRA_CLANG_ARGS =
-        "$env:BINDGEN_EXTRA_CLANG_ARGS $ExtraIncludes".Trim()
-}
-
 # CheckOnly 只做 Rust/WDK 编译检查；普通模式继续生成可安装驱动包。
 $CargoArguments = @(
     $(if ($CheckOnly) { 'check' } else { 'build' })

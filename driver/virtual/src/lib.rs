@@ -1,7 +1,7 @@
 // Copyright (c) 2026 laolaolulu.
 // License: MIT OR Apache-2.0
 
-//! KMDF Ports-class presentation driver for com-virtual child PDOs.
+//! 为 com-tool 枚举的子 PDO 提供 Ports 类 KMDF 功能驱动。
 
 #![no_std]
 
@@ -40,6 +40,7 @@ wdf_size_const!(
 );
 wdf_size_const!(WDF_REQUEST_SEND_OPTIONS_SIZE, WDF_REQUEST_SEND_OPTIONS);
 
+/// 每个虚拟串口功能设备保存的端口号和父总线目标。
 pub struct PortFdoContext {
     port: u16,
     map_created: u8,
@@ -237,6 +238,7 @@ extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
     status
 }
 
+/// 写入设备友好名称，便于设备管理器显示 COM 号。
 unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     let pdo = unsafe { call_unsafe_wdf_function_binding!(WdfDeviceWdmGetPhysicalDevice, device) };
     if pdo.is_null() {
@@ -265,6 +267,7 @@ unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     }
 }
 
+/// 通知父总线当前端口已完成启动，可以对外报告 Ready。
 fn notify_bus_ready(device: WDFDEVICE) -> NTSTATUS {
     unsafe {
         let target = call_unsafe_wdf_function_binding!(WdfDeviceGetIoTarget, device);
@@ -281,6 +284,7 @@ fn notify_bus_ready(device: WDFDEVICE) -> NTSTATUS {
     }
 }
 
+/// 创建把未处理 PnP/电源请求转发给下层目标的队列。
 fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
     let mut config = WDF_IO_QUEUE_CONFIG {
         Size: WDF_IO_QUEUE_CONFIG_SIZE,
@@ -336,6 +340,7 @@ extern "C" fn evt_forward_default(queue: WDFQUEUE, request: WDFREQUEST) {
     forward(queue, request);
 }
 
+/// 将请求原样发送到默认下层 I/O 目标。
 fn forward(queue: WDFQUEUE, request: WDFREQUEST) {
     unsafe {
         let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
@@ -343,6 +348,7 @@ fn forward(queue: WDFQUEUE, request: WDFREQUEST) {
     }
 }
 
+/// 从设备句柄取得默认目标并转发请求。
 fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
     unsafe {
         call_unsafe_wdf_function_binding!(WdfRequestFormatRequestUsingCurrentType, request);
@@ -372,6 +378,7 @@ extern "C" fn evt_device_cleanup(object: WDFOBJECT) {
     }
 }
 
+/// 从 PDO 实例 ID 解析并校验端口号。
 unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option<u16> {
     let physical_device =
         unsafe { call_unsafe_wdf_function_binding!(WdfFdoInitWdmGetPhysicalDevice, device_init) };
@@ -427,6 +434,7 @@ unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option
     parse_port_number(&port_name)
 }
 
+/// 将端口启动阶段诊断值写入服务 Parameters 键。
 fn record_port_diagnostic(name: &str, value: u32) {
     let service = wide_null("com-virtual");
     let value_name = wide_null(name);
@@ -442,6 +450,7 @@ fn record_port_diagnostic(name: &str, value: u32) {
     }
 }
 
+/// 写入设备的 PortName 注册表值。
 unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     let mut key: WDFKEY = null_mut();
     let status = unsafe {
@@ -473,6 +482,7 @@ unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     status
 }
 
+/// 注册 `HARDWARE\DEVICEMAP\SERIALCOMM` 映射。
 unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) -> NTSTATUS {
     let subkey_buffer = wide_null("SERIALCOMM");
     let mut subkey = unicode_string(&subkey_buffer);
@@ -505,6 +515,7 @@ unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) 
     status
 }
 
+/// 删除当前端口的 SERIALCOMM 映射。
 unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
     let subkey_buffer = wide_null("SERIALCOMM");
     let mut subkey = unicode_string(&subkey_buffer);
@@ -530,6 +541,7 @@ unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
     status
 }
 
+/// 构造 SERIALCOMM 使用的设备值名称。
 fn serialcomm_value_name(port: u16) -> [u16; 32] {
     let mut value = [0u16; 32];
     copy_wide(&mut value, "com-virtual-");
@@ -538,6 +550,7 @@ fn serialcomm_value_name(port: u16) -> [u16; 32] {
     value
 }
 
+/// 以指定状态和返回长度完成 WDF 请求。
 fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
     unsafe {
         call_unsafe_wdf_function_binding!(
@@ -549,18 +562,21 @@ fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
     }
 }
 
+/// 把 Rust 字符串转换为固定容量 UTF-16 NUL 结尾数组。
 fn wide_null(value: &str) -> [u16; 64] {
     let mut output = [0u16; 64];
     copy_wide(&mut output, value);
     output
 }
 
+/// 在容量范围内复制 UTF-16 字符串并保留结尾 NUL。
 fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
     for (index, ch) in value.encode_utf16().take(N - 1).enumerate() {
         output[index] = ch;
     }
 }
 
+/// 把一个固定 UTF-16 片段追加到目标数组末尾。
 fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u16; M]) {
     let mut cursor = output.iter().position(|ch| *ch == 0).unwrap_or(N);
     for &ch in value {
@@ -572,6 +588,7 @@ fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u
     }
 }
 
+/// 为现有 UTF-16 缓冲区构造借用式 UNICODE_STRING。
 fn unicode_string(buffer: &[u16]) -> UNICODE_STRING {
     let chars = buffer
         .iter()

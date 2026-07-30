@@ -1,3 +1,5 @@
+//! 创建并管理虚拟串口子 PDO，处理标准串口 IOCTL 与收发队列。
+
 use core::cmp::min;
 use core::mem::size_of;
 use core::ptr::null_mut;
@@ -23,6 +25,7 @@ const WDF_FILEOBJECT_CONFIG_SIZE: u32 = size_of::<WDF_FILEOBJECT_CONFIG>() as u3
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+/// 唯一标识动态子列表中的一个虚拟端口实例。
 pub struct ChildIdentification {
     pub header: WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER,
     pub port: u16,
@@ -31,6 +34,7 @@ pub struct ChildIdentification {
 }
 
 impl ChildIdentification {
+    /// 构造端口号与实例标识组成的子设备描述。
     pub fn new(port: u16, instance_id: u64) -> Self {
         Self {
             header: WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER {
@@ -164,6 +168,7 @@ pub unsafe extern "C" fn evt_child_create(
     STATUS_SUCCESS
 }
 
+/// 把子设备创建失败阶段和 NTSTATUS 写入驱动诊断键。
 fn record_child_failure(stage: u32, status: NTSTATUS) {
     crate::record_bus_diagnostic("ComToolChildStage", stage);
     crate::record_bus_diagnostic("ComToolChildStatus", status as u32);
@@ -198,6 +203,7 @@ extern "C" fn evt_child_file_close(file: WDFFILEOBJECT) {
     }
 }
 
+/// 初始化子设备 context、接收缓冲区和默认串口参数。
 unsafe fn initialize_context(device: WDFDEVICE, port: u16, instance_id: u64) -> NTSTATUS {
     let mut memory: WDFMEMORY = null_mut();
     let mut buffer: PVOID = null_mut();
@@ -240,6 +246,7 @@ unsafe fn initialize_context(device: WDFDEVICE, port: u16, instance_id: u64) -> 
     STATUS_SUCCESS
 }
 
+/// 创建子设备的读、写和串口控制队列。
 fn create_queues(device: WDFDEVICE) -> NTSTATUS {
     let mut read_config = WDF_IO_QUEUE_CONFIG {
         Size: WDF_IO_QUEUE_CONFIG_SIZE,
@@ -382,6 +389,7 @@ extern "C" fn evt_serial_read(queue: WDFQUEUE, request: WDFREQUEST, length: usiz
     }
 }
 
+/// 尝试用接收环中的数据完成一个挂起读取请求。
 unsafe fn complete_one_read(
     context: *mut ChildContext,
     request: WDFREQUEST,
@@ -424,6 +432,7 @@ unsafe fn complete_one_read(
     STATUS_SUCCESS
 }
 
+/// 遍历全部端口并重试挂起的串口写请求。
 pub unsafe fn complete_pending_writes_all() {
     for port in 1..=com_abi::virtual_port::MAX_PORTS as u16 {
         if let Some(device) = unsafe { crate::registry::PORTS.child(port) } {
@@ -433,6 +442,7 @@ pub unsafe fn complete_pending_writes_all() {
     }
 }
 
+/// 为发送队列已经清空的端口触发 TXEMPTY 等待事件。
 pub unsafe fn signal_tx_empty_ports() {
     for port in 1..=com_abi::virtual_port::MAX_PORTS as u16 {
         if unsafe { crate::outbound::OUTBOUND.queued_for_port(port) } != 0 {
@@ -445,6 +455,7 @@ pub unsafe fn signal_tx_empty_ports() {
     }
 }
 
+/// 重试指定端口控制器侧尚未消费的写请求。
 unsafe fn complete_pending_writes(context: *mut ChildContext) {
     loop {
         let mut request: WDFREQUEST = null_mut();
@@ -495,6 +506,7 @@ unsafe fn complete_pending_writes(context: *mut ChildContext) {
     }
 }
 
+/// 把控制端载荷注入指定虚拟串口的接收环。
 pub unsafe fn inject(device: WDFDEVICE, payload: *const u8, length: usize) -> NTSTATUS {
     let context = unsafe { crate::get_child_context(device as WDFOBJECT) };
     unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, (*context).rx_lock) };
@@ -517,6 +529,7 @@ pub unsafe fn inject(device: WDFDEVICE, payload: *const u8, length: usize) -> NT
     STATUS_SUCCESS
 }
 
+/// 在新数据注入后完成当前端口能够满足的挂起读取。
 unsafe fn complete_pending_reads(context: *mut ChildContext) {
     loop {
         let mut request: WDFREQUEST = null_mut();
@@ -722,6 +735,7 @@ extern "C" fn evt_serial_ioctl(
     }
 }
 
+/// 从请求输入缓冲区读取值并保存到串口设置字段。
 unsafe fn set_value<T: Copy>(request: WDFREQUEST, target: &mut T) {
     // SAFETY: The callback owns a live request for the duration of this call.
     let request = unsafe { Request::from_raw(request) };
@@ -734,12 +748,14 @@ unsafe fn set_value<T: Copy>(request: WDFREQUEST, target: &mut T) {
     }
 }
 
+/// 把串口设置值返回给查询请求。
 unsafe fn get_value<T: Copy>(request: WDFREQUEST, value: T) {
     // SAFETY: The callback owns a live request for the duration of this call.
     let request = unsafe { Request::from_raw(request) };
     request.complete(request.write(value));
 }
 
+/// 校验并复制一个定长串口输入结构。
 unsafe fn copy_input<T: Copy>(request: WDFREQUEST, target: &mut T) -> bool {
     // SAFETY: The callback owns a live request for the duration of this call.
     let request = unsafe { Request::from_raw(request) };
@@ -755,12 +771,14 @@ unsafe fn copy_input<T: Copy>(request: WDFREQUEST, target: &mut T) -> bool {
     }
 }
 
+/// 根据当前等待掩码触发一个串口事件。
 unsafe fn signal_wait_event(context: *mut ChildContext, event: u32) {
     if unsafe { (*context).settings.wait_mask & event } != 0 {
         unsafe { complete_wait_with(context, event) };
     }
 }
 
+/// 完成等待掩码请求并写回实际触发事件。
 unsafe fn complete_wait_with(context: *mut ChildContext, event: u32) {
     let mut request: WDFREQUEST = null_mut();
     let status = unsafe {
@@ -775,6 +793,7 @@ unsafe fn complete_wait_with(context: *mut ChildContext, event: u32) {
     }
 }
 
+/// 按 SERIAL_PURGE 掩码取消请求或清空收发数据。
 unsafe fn purge(context: *mut ChildContext, mask: u32) {
     if mask & SERIAL_PURGE_RXCLEAR != 0 {
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, (*context).rx_lock) };
@@ -810,6 +829,7 @@ unsafe fn purge(context: *mut ChildContext, mask: u32) {
     unsafe { complete_wait_with(context, 0) };
 }
 
+/// 返回当前端口接收环中等待用户读取的字节数。
 unsafe fn rx_count(context: *mut ChildContext) -> u32 {
     unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, (*context).rx_lock) };
     let count = unsafe { (*context).rx_count.min(u32::MAX as usize) as u32 };

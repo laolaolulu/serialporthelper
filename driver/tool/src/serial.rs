@@ -1,14 +1,18 @@
-//! Layout-compatible subset of ntddser.h used by System.IO.Ports.
+//! `System.IO.Ports` 所需的 `ntddser.h` 布局兼容子集。
 
 use com_abi::ctl_code;
 
+/// Windows 串口设备类型编号。
 pub const FILE_DEVICE_SERIAL_PORT: u32 = 0x001b;
+/// 标准串口 IOCTL 不额外限制句柄访问掩码。
 const FILE_ANY_ACCESS: u32 = 0;
 
+/// 按 Windows CTL_CODE 规则构造一个串口 IOCTL。
 const fn serial_ioctl(function: u32) -> u32 {
     ctl_code(FILE_DEVICE_SERIAL_PORT, function, FILE_ANY_ACCESS)
 }
 
+// 以下编号必须与 ntddser.h 保持一致，分别覆盖参数设置、状态查询和等待事件。
 pub const IOCTL_SERIAL_SET_BAUD_RATE: u32 = serial_ioctl(1);
 pub const IOCTL_SERIAL_SET_QUEUE_SIZE: u32 = serial_ioctl(2);
 pub const IOCTL_SERIAL_SET_LINE_CONTROL: u32 = serial_ioctl(3);
@@ -39,10 +43,12 @@ pub const IOCTL_SERIAL_GET_COMMSTATUS: u32 = serial_ioctl(27);
 pub const IOCTL_SERIAL_GET_PROPERTIES: u32 = serial_ioctl(29);
 pub const IOCTL_SERIAL_GET_DTRRTS: u32 = serial_ioctl(30);
 
+// 清理掩码：终止或清空发送/接收方向的挂起操作。
 pub const SERIAL_PURGE_TXABORT: u32 = 0x0000_0001;
 pub const SERIAL_PURGE_RXABORT: u32 = 0x0000_0002;
 pub const SERIAL_PURGE_TXCLEAR: u32 = 0x0000_0004;
 pub const SERIAL_PURGE_RXCLEAR: u32 = 0x0000_0008;
+// 等待事件、DTR/RTS 输出状态及模拟调制解调器输入状态。
 pub const SERIAL_EV_RXCHAR: u32 = 0x0000_0001;
 pub const SERIAL_EV_TXEMPTY: u32 = 0x0000_0004;
 pub const SERIAL_DTR_STATE: u32 = 0x0000_0001;
@@ -53,20 +59,27 @@ pub const SERIAL_MSR_DCD: u32 = 0x80;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_BAUD_RATE：当前波特率。
 pub struct SerialBaudRate {
+    /// 每秒传输的符号数；虚拟端口只保存该值，不模拟物理速率。
     pub baud_rate: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_LINE_CONTROL：数据位、校验和停止位设置。
 pub struct SerialLineControl {
+    /// Windows SERIAL_STOP_BITS 枚举值。
     pub stop_bits: u8,
+    /// Windows SERIAL_PARITY 枚举值。
     pub parity: u8,
+    /// 每个字符的数据位数。
     pub word_length: u8,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_TIMEOUTS：读写超时计算参数。
 pub struct SerialTimeouts {
     pub read_interval_timeout: u32,
     pub read_total_timeout_multiplier: u32,
@@ -77,6 +90,7 @@ pub struct SerialTimeouts {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_CHARS：串口协议使用的特殊控制字符。
 pub struct SerialChars {
     pub eof_char: u8,
     pub error_char: u8,
@@ -88,6 +102,7 @@ pub struct SerialChars {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_HANDFLOW：硬件与软件流控配置。
 pub struct SerialHandflow {
     pub control_handshake: u32,
     pub flow_replace: u32,
@@ -97,6 +112,7 @@ pub struct SerialHandflow {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_QUEUE_SIZE：应用建议的收发队列容量。
 pub struct SerialQueueSize {
     pub in_size: u32,
     pub out_size: u32,
@@ -104,6 +120,7 @@ pub struct SerialQueueSize {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_STATUS：当前错误、阻塞原因和排队字节数。
 pub struct SerialStatus {
     pub errors: u32,
     pub hold_reasons: u32,
@@ -115,6 +132,7 @@ pub struct SerialStatus {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+/// SERIAL_COMMPROP：向用户态报告的串口能力集合。
 pub struct SerialCommProp {
     pub packet_length: u16,
     pub packet_version: u16,
@@ -137,6 +155,7 @@ pub struct SerialCommProp {
 }
 
 #[derive(Clone, Copy)]
+/// 每个虚拟端口保存的可变串口配置。
 pub struct SerialSettings {
     pub baud: SerialBaudRate,
     pub line: SerialLineControl,
@@ -149,6 +168,7 @@ pub struct SerialSettings {
 }
 
 impl SerialSettings {
+    /// 返回 Windows 串口常用的 9600-8-N-1 初始配置。
     pub const fn defaults() -> Self {
         Self {
             baud: SerialBaudRate { baud_rate: 9600 },
@@ -185,6 +205,7 @@ impl SerialSettings {
     }
 }
 
+// 编译期固定 FFI 结构大小，防止字段调整破坏 Windows 串口 ABI。
 const _: () = assert!(core::mem::size_of::<SerialBaudRate>() == 4);
 const _: () = assert!(core::mem::size_of::<SerialLineControl>() == 3);
 const _: () = assert!(core::mem::size_of::<SerialTimeouts>() == 20);

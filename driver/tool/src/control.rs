@@ -1,3 +1,5 @@
+//! 实现 `\\.\com-virtual` 控制设备、管理 IOCTL 和独占数据通道。
+
 use core::mem::size_of;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -31,6 +33,7 @@ static DATA_OWNER: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 static PENDING_CONTROL_READS: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 static PENDING_CONTROL_WRITES: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 
+/// 创建控制设备、符号链接、文件对象回调和默认 I/O 队列。
 pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
     let sddl_buffer = wide_null("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)");
     let mut sddl = unicode_string(&sddl_buffer);
@@ -284,6 +287,7 @@ extern "C" fn evt_ioctl(
     }
 }
 
+/// 声明当前文件对象为系统唯一的数据通道所有者。
 unsafe fn ioctl_claim(request: WDFREQUEST) {
     let file = unsafe { call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request) };
     if file.is_null() {
@@ -302,6 +306,7 @@ unsafe fn ioctl_claim(request: WDFREQUEST) {
     }
 }
 
+/// 预留并枚举一个虚拟 COM 端口；必要时等待 PnP 就绪。
 unsafe fn ioctl_add(request: WDFREQUEST, input_size: usize, output_size: usize) {
     if input_size < size_of::<AddPortRequest>() || output_size < size_of::<AddPortResult>() {
         complete(request, STATUS_BUFFER_TOO_SMALL, 0);
@@ -443,6 +448,7 @@ unsafe extern "C" fn evt_add_cancel(request: WDFREQUEST) {
     complete(request, STATUS_CANCELLED, 0);
 }
 
+/// 写回创建结果并完成已确认就绪的 ADD_PORT 请求。
 unsafe fn complete_add(request: WDFREQUEST, output_size: usize, port: u16, instance_id: u64) {
     let output = AddPortResult {
         assigned_port: port,
@@ -453,6 +459,7 @@ unsafe fn complete_add(request: WDFREQUEST, output_size: usize, port: u16, insta
     unsafe { write_output(request, output_size, &output) };
 }
 
+/// 撤销尚未完成的端口创建并清理对应注册表槽位。
 unsafe fn rollback_add(port: u16, instance_id: u64) {
     let mut description = ChildIdentification::new(port, instance_id);
     let list = unsafe { crate::registry::PORTS.child_list() };
@@ -468,6 +475,7 @@ unsafe fn rollback_add(port: u16, instance_id: u64) {
     unsafe { crate::registry::PORTS.clear(port, instance_id) };
 }
 
+/// 标记端口移除并通知动态子列表撤销 PDO。
 unsafe fn ioctl_remove(request: WDFREQUEST, input_size: usize) {
     if input_size < size_of::<RemovePortRequest>() {
         complete(request, STATUS_BUFFER_TOO_SMALL, 0);
@@ -499,6 +507,7 @@ unsafe fn ioctl_remove(request: WDFREQUEST, input_size: usize) {
     }
 }
 
+/// 返回所有非空虚拟端口的状态快照和排队字节数。
 unsafe fn ioctl_query(request: WDFREQUEST, output_size: usize) {
     if output_size < size_of::<PortList>() {
         complete(request, STATUS_BUFFER_TOO_SMALL, 0);
@@ -536,6 +545,7 @@ unsafe fn ioctl_query(request: WDFREQUEST, output_size: usize) {
     complete(request, STATUS_SUCCESS, size_of::<PortList>());
 }
 
+/// 尝试用发送环中的完整帧满足一次控制通道读取。
 unsafe fn try_complete_read(request: WDFREQUEST, output_size: usize) -> NTSTATUS {
     let mut output: PVOID = null_mut();
     let status = unsafe {
@@ -561,6 +571,7 @@ unsafe fn try_complete_read(request: WDFREQUEST, output_size: usize) -> NTSTATUS
     status
 }
 
+/// 在端口接收队列释放空间后重试挂起的控制通道写入。
 pub fn complete_pending_writes() {
     let queue: WDFQUEUE = PENDING_CONTROL_WRITES.load(Ordering::Acquire).cast();
     if queue.is_null() {
@@ -609,6 +620,7 @@ pub fn complete_pending_writes() {
     }
 }
 
+/// 在新发送帧入队后重试挂起的控制通道读取。
 pub unsafe fn complete_pending_reads() {
     let queue: WDFQUEUE = PENDING_CONTROL_READS.load(Ordering::Acquire).cast();
     if queue.is_null() {
@@ -652,11 +664,13 @@ pub unsafe fn complete_pending_reads() {
     }
 }
 
+/// 判断请求所属文件对象是否持有独占数据通道。
 fn request_is_owner(request: WDFREQUEST) -> bool {
     let file = unsafe { call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request) };
     !file.is_null() && DATA_OWNER.load(Ordering::Acquire) == file.cast()
 }
 
+/// 从 METHOD_BUFFERED 请求读取一个定长 ABI 值。
 unsafe fn read_input<T: Copy>(request: WDFREQUEST) -> Option<T> {
     let mut input: PVOID = null_mut();
     let status = unsafe {
@@ -676,6 +690,7 @@ unsafe fn read_input<T: Copy>(request: WDFREQUEST) -> Option<T> {
     }
 }
 
+/// 把定长 ABI 值写入请求输出缓冲区并完成请求。
 unsafe fn write_output<T: Copy>(request: WDFREQUEST, output_size: usize, value: &T) {
     if output_size < size_of::<T>() {
         complete(request, STATUS_BUFFER_TOO_SMALL, 0);

@@ -1,6 +1,18 @@
+extend = "target/rust-driver-makefile.toml"
+
 [config]
 default_to_workspace = false
 skip_core_tasks = true
+load_script = '''
+#!@rust
+//! ```cargo
+//! [dependencies]
+//! wdk-build = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
+//! ```
+#![allow(unused_doc_comments)]
+
+wdk_build::cargo_make::load_rust_driver_makefile()?
+'''
 
 [tasks.format]
 description = "Formats all driver workspace crates."

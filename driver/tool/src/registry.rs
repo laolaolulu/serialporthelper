@@ -1,3 +1,5 @@
+//! 维护虚拟 COM 端口的全局生命周期、子设备句柄和打开状态。
+
 use core::cell::UnsafeCell;
 use core::ptr::null_mut;
 
@@ -11,10 +13,15 @@ use wdk_sys::{
 };
 
 #[derive(Clone, Copy)]
+/// 一个端口槽位的内部快照；所有读写都必须持有 `RegistryState::lock`。
 struct PortRecord {
+    /// 区分同一端口号多次创建的单调实例标识。
     instance_id: u64,
+    /// 使用 ABI `PortState` 数值保存的生命周期状态。
     state: u8,
+    /// 对应功能设备当前是否被用户程序打开。
     is_open: u8,
+    /// 端口就绪后关联的 KMDF 子 PDO。
     child: WDFDEVICE,
 }
 
@@ -27,17 +34,25 @@ impl PortRecord {
     };
 }
 
+/// 由自旋锁保护的全部端口注册表数据。
 struct RegistryState {
+    /// 序列化端口槽位和子列表访问的 KMDF 自旋锁。
     lock: WDFSPINLOCK,
+    /// com-tool 总线使用的动态子设备列表。
     child_list: WDFCHILDLIST,
+    /// 分配给下一次创建操作的实例标识。
     next_instance_id: u64,
+    /// 以 COM 号为索引；索引 0 保留不用。
     ports: [PortRecord; MAX_PORTS + 1],
 }
 
+/// 允许回调并发访问的全局端口注册表。
 pub struct PortRegistry(UnsafeCell<RegistryState>);
+// SAFETY：内部可变状态只在 KMDF 自旋锁保护下访问。
 unsafe impl Sync for PortRegistry {}
 
 impl PortRegistry {
+    /// 构造尚未创建锁和子列表的静态初始值。
     pub const fn uninitialized() -> Self {
         Self(UnsafeCell::new(RegistryState {
             lock: null_mut(),
@@ -47,6 +62,10 @@ impl PortRegistry {
         }))
     }
 
+    /// 创建保护注册表状态的 KMDF 自旋锁。
+    ///
+    /// # Safety
+    /// 必须在 DriverEntry 成功后、任何并发注册表访问之前调用一次。
     pub unsafe fn initialize(&self) -> NTSTATUS {
         let mut lock: WDFSPINLOCK = null_mut();
         let status = unsafe {
@@ -62,12 +81,14 @@ impl PortRegistry {
         status
     }
 
+    /// 保存总线动态子列表句柄。
     pub unsafe fn set_child_list(&self, list: WDFCHILDLIST) {
         unsafe { self.acquire() };
         unsafe { (*self.0.get()).child_list = list };
         unsafe { self.release() };
     }
 
+    /// 返回当前总线动态子列表句柄。
     pub unsafe fn child_list(&self) -> WDFCHILDLIST {
         unsafe { self.acquire() };
         let list = unsafe { (*self.0.get()).child_list };
@@ -75,6 +96,7 @@ impl PortRegistry {
         list
     }
 
+    /// 预留指定端口；`requested == 0` 时选择第一个空闲端口。
     pub unsafe fn reserve(&self, requested: u16) -> Result<(u16, u64), NTSTATUS> {
         if requested > MAX_PORTS as u16 {
             return Err(STATUS_INVALID_PARAMETER);
@@ -99,6 +121,7 @@ impl PortRegistry {
         }
     }
 
+    /// 在锁内尝试把一个空槽位转换为 Creating。
     unsafe fn try_reserve(&self, port: u16) -> Result<Option<(u16, u64)>, NTSTATUS> {
         unsafe { self.acquire() };
         let state = unsafe { &mut *self.0.get() };
@@ -122,6 +145,7 @@ impl PortRegistry {
         Ok(Some((port, instance_id)))
     }
 
+    /// 将枚举完成的子 PDO 绑定到对应实例。
     pub unsafe fn attach_child(&self, port: u16, instance_id: u64, child: WDFDEVICE) {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return;
@@ -134,6 +158,7 @@ impl PortRegistry {
         unsafe { self.release() };
     }
 
+    /// 仅在实例仍匹配且 PDO 已绑定时把端口标记为就绪。
     pub unsafe fn mark_ready(&self, port: u16, instance_id: u64) {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return;
@@ -146,6 +171,7 @@ impl PortRegistry {
         unsafe { self.release() };
     }
 
+    /// 把端口切换为 Removing，并返回本次实例标识。
     pub unsafe fn begin_remove(&self, port: u16) -> Result<u64, NTSTATUS> {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return Err(STATUS_INVALID_PARAMETER);
@@ -162,6 +188,7 @@ impl PortRegistry {
         Ok(instance_id)
     }
 
+    /// 清空仍属于指定实例的槽位，避免旧移除回调误删新实例。
     pub unsafe fn clear(&self, port: u16, instance_id: u64) {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return;
@@ -174,6 +201,7 @@ impl PortRegistry {
         unsafe { self.release() };
     }
 
+    /// 返回就绪端口的子 PDO；其他生命周期状态视为不可用。
     pub unsafe fn child(&self, port: u16) -> Option<WDFDEVICE> {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return None;
@@ -184,6 +212,7 @@ impl PortRegistry {
         (record.state == PortState::Ready as u8 && !record.child.is_null()).then_some(record.child)
     }
 
+    /// 更新端口是否正被串口应用打开。
     pub unsafe fn set_open(&self, port: u16, open: bool) {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return;
@@ -193,6 +222,7 @@ impl PortRegistry {
         unsafe { self.release() };
     }
 
+    /// 查询指定实例的状态；实例已更替时返回 Empty。
     pub unsafe fn state_for_instance(&self, port: u16, instance_id: u64) -> u8 {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return PortState::Empty as u8;
@@ -207,6 +237,7 @@ impl PortRegistry {
         }
     }
 
+    /// 把所有非空槽位复制为稳定 ABI 列表。
     pub unsafe fn query(&self, output: &mut PortList) {
         unsafe { self.acquire() };
         let state = unsafe { &*self.0.get() };
@@ -229,19 +260,23 @@ impl PortRegistry {
         unsafe { self.release() };
     }
 
+    /// 获取注册表自旋锁。
     unsafe fn acquire(&self) {
         let lock = unsafe { (*self.0.get()).lock };
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, lock) };
     }
 
+    /// 释放注册表自旋锁。
     unsafe fn release(&self) {
         let lock = unsafe { (*self.0.get()).lock };
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockRelease, lock) };
     }
 }
 
+/// 驱动生命周期内唯一的虚拟端口注册表。
 pub static PORTS: PortRegistry = PortRegistry::uninitialized();
 
+/// 通过对象管理器探测 `\DosDevices\COMn` 是否已被其他设备占用。
 unsafe fn port_link_in_use(port: u16) -> bool {
     let mut buffer = [0u16; 32];
     let prefix = r"\DosDevices\";

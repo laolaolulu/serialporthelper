@@ -1,7 +1,7 @@
 // Copyright (c) 2026 laolaolulu.
 // License: MIT OR Apache-2.0
 
-//! KMDF serial monitor filter, dynamic virtual serial bus, and Win32 bridges.
+//! KMDF 串口监控过滤器、动态虚拟串口总线和 Win32 控制入口。
 
 #![no_std]
 
