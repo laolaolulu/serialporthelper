@@ -17,9 +17,9 @@ publish = false
 
 [workspace.dependencies]
 paste = "1.0.15"
-com-monitor-core = { path = "monitor" }
+com-monitor = { path = "monitor" }
 com-abi = { path = "abi" }
-com-driver-support = { path = "support" }
+com-support = { path = "support" }
 wdk = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
 wdk-panic = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
 wdk-sys = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }

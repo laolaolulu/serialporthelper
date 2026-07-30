@@ -20,9 +20,9 @@ test = false
 wdk-build.workspace = true
 
 [dependencies]
-com-monitor-core.workspace = true
+com-monitor.workspace = true
 com-abi.workspace = true
-com-driver-support.workspace = true
+com-support.workspace = true
 paste.workspace = true
 wdk.workspace = true
 wdk-panic.workspace = true

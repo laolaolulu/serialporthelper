@@ -39,9 +39,9 @@ KMDF 内核驱动、驱动安装包，以及 .NET 和 Rust 两套用户态 SDK�
 
 - `tool`：`com-tool` 驱动 crate，生成 `com_tool.sys`。作为 Ports 类 Upper Filter 提供串口监控能力，同时负责虚拟串口根总线、端口管理和控制设备。
 - `virtual`：`com-virtual` 驱动 crate，生成 `com_virtual.sys`，作为虚拟串口的 Ports 类功能驱动。
-- `monitor`：`com-monitor-core` 串口监控核心库，静态链接到 `com-tool`，不单独生成 `.sys`。
+- `monitor`：`com-monitor` 串口监控核心库，静态链接到 `com-tool`，不单独生成 `.sys`。
 - `abi`：`com-abi` 库，保存驱动与用户态 SDK 共用的 ABI 定义，包含 monitor 和 virtual 两组协议。
-- `support`：`com-driver-support` 库，提供驱动共用的 KMDF 上下文、请求和同步安全封装。
+- `support`：`com-support` 库，提供驱动共用的 KMDF 上下文、请求和同步安全封装。
 
 驱动向用户态公开两个控制设备：
 
