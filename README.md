@@ -60,12 +60,12 @@ KMDF 内核驱动、驱动安装包，以及 .NET 和 Rust 两套用户态 SDK�
 
 - `install.ps1`：验证驱动包并安装 `com-tool` 和 `com-virtual`。
 - `uninstall.ps1`：删除虚拟串口并卸载两项驱动。
-- `create-test-certificate.ps1`：创建本地测试签名证书。
+- `driver/sign-test.ps1`：自动创建或复用本地 WDR 测试证书并签名。
 - `prepare-sdk-assets.ps1`：把已签名驱动及安装脚本同步到两套 SDK 的内置资源目录。
 - `package-release.ps1`：生成不包含私钥的驱动发布压缩包。
 
-开发阶段使用测试签名。PFX 私钥不得提交或放入发布包；发布包只携带匹配的公开证书、
-已签名的 SYS、INF、CAT 和安装脚本。详细文件要求见
+开发阶段使用自动生成的测试签名证书。私钥只保存在构建用户的证书库中；发布包只携带
+匹配的公开证书、已签名的 SYS、INF、CAT 和安装脚本。详细文件要求见
 [`installer/README.md`](installer/README.md)。
 
 ### sdk-net

@@ -33,8 +33,7 @@ args = [
 ]
 
 [tasks.sign-test]
-description = "Signs both catalogs using the fixed test-signing PFX."
-dependencies = ["driver-package"]
+description = "Builds and signs both packages with the automatic WDR test certificate."
 command = "powershell.exe"
 args = [
     "-NoProfile",

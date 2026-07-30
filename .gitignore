@@ -14,5 +14,7 @@
 *.pvk
 *.key
 
-# This repository intentionally carries one fixed test-signing identity.
-!/installer/com-monitor-test.pfx
+# 自动测试证书只包含公钥，供安装器和 SDK 信任对应的已签名驱动包。
+!/installer/WDRLocalTestCert.cer
+!/sdk-net/DriverAssets/WDRLocalTestCert.cer
+!/sdk-rust/assets/WDRLocalTestCert.cer

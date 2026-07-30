@@ -21,7 +21,6 @@ jobs:
       run:
         shell: pwsh
     env:
-      SERIAL_PORT_HELPER_PFX_PASSWORD: ${{ secrets.SERIAL_PORT_HELPER_PFX_PASSWORD }}
       NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       GH_TOKEN: ${{ github.token }}
@@ -41,7 +40,6 @@ jobs:
           }
 
           $requiredSecrets = @(
-              'SERIAL_PORT_HELPER_PFX_PASSWORD',
               'NUGET_API_KEY',
               'CARGO_REGISTRY_TOKEN'
           )
@@ -139,7 +137,7 @@ jobs:
                   'com-tool/com_virtual.inf',
                   'com-tool/com_virtual.sys',
                   'com-tool/com_virtual.cat',
-                  'com-tool/driver-test.cer',
+                  'com-tool/WDRLocalTestCert.cer',
                   'com-tool/install.ps1',
                   'com-tool/uninstall.ps1'
               )

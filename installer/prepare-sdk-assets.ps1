@@ -15,7 +15,7 @@ $RelativeFiles = @(
     'install.ps1',
     'uninstall.ps1',
     'restart-ports.ps1',
-    'driver-test.cer',
+    'WDRLocalTestCert.cer',
     'com_tool.inf',
     'com_tool.sys',
     'com_tool.cat',
@@ -24,6 +24,7 @@ $RelativeFiles = @(
     'com_virtual.cat'
 )
 $ObsoleteFiles = @(
+    'driver-test.cer',
     'com_monitor.inf', 'com_monitor.sys', 'com_monitor.cat',
     'com_virtual_bus.inf', 'com_virtual_bus.cat',
     'com_virtual_port.inf', 'com_virtual_port.sys', 'com_virtual_port.cat'
@@ -52,9 +53,9 @@ if ($Thumbprints.Count -ne 1) {
 }
 $Certificate =
     [Security.Cryptography.X509Certificates.X509Certificate2]::new(
-        (Join-Path $PackageRoot 'driver-test.cer'))
+        (Join-Path $PackageRoot 'WDRLocalTestCert.cer'))
 if ($Certificate.Thumbprint -ne $Thumbprints[0]) {
-    throw 'driver-test.cer does not match the embedded catalog signer.'
+    throw 'WDRLocalTestCert.cer does not match the embedded catalog signer.'
 }
 
 foreach ($Destination in $Destinations) {

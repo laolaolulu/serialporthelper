@@ -46,7 +46,7 @@ cargo make sign-test
 
 构建流程保持为四步：Cargo 编译两个驱动、复制并改名为 `.sys`、使用 StampInf/InfVerif
 处理 INF、使用 Inf2Cat 生成未签名 CAT。`driver-check` 只执行第一步，不修改安装包。
-`sign-test` 随后只负责为两个 CAT 添加测试签名，不重复构建。
+`sign-test` 自动准备测试证书，依次签署 SYS、生成 CAT 并签署 CAT。
 
 统一构建会生成两个 `.sys`、从根目录的两个 `.inx` 生成并验证 INF，随后生成两个
 catalog。输出目录为：`\installer`
@@ -60,29 +60,21 @@ installer
 ├── com_tool.cat
 ├── com_virtual.sys
 ├── com_virtual.inf
-└── com_virtual.cat
+├── com_virtual.cat
+└── WDRLocalTestCert.cer
 ```
 
 ## 测试签名
 
-`sign-test.ps1` 默认读取固定测试私钥
-`..\installer\com-monitor-test.pfx`，一次签署：
+`sign-test.ps1` 与 `windows-drivers-rs` 使用相同的自动测试证书约定：
 
-- `com_tool.cat`
-- `com_virtual.cat`
+- 在当前用户的 `WDRTestCertStore` 中查找 `WDRLocalTestCert`；
+- 已存在时直接复用，不存在时由 WDK `makecert` 自动创建；
+- 把公共证书导出为 `..\installer\WDRLocalTestCert.cer`；
+- 先签署两个 SYS，再生成并签署两个 CAT，保证目录记录的是最终 SYS 哈希。
 
-如需生成测试证书，请在管理员 PowerShell 中运行：
-
-```powershell
-\installer\create-test-certificate.ps1 -ForceNew
-```
-
-PFX 密码不写入脚本，签名时通过安全提示、`-PfxPassword` 或
-`SERIAL_PORT_HELPER_PFX_PASSWORD` CI 环境变量提供。也可以通过
-`-Thumbprint` 改用当前用户 `Personal` 证书库中的私钥。
-
-公开证书保存在 `..\installer\driver-test.cer`。测试机仍须信任该证书并以
-Test Signing 模式启动。
+整个过程不需要 PFX、密码或 thumbprint 参数。测试机仍须信任导出的公共证书并以
+Test Signing 模式启动。自动生成证书不等于自动信任证书。
 
 ## 安装与卸载
 
@@ -94,7 +86,7 @@ Test Signing 模式启动。
 ```
 
 统一安装器会验证两个 CAT 使用同一签名者，并只导入匹配的公共 `.cer` 到本机
-Root 和 TrustedPublisher，不复制或导入 PFX 私钥。
+Root 和 TrustedPublisher，不复制或导入测试证书私钥。
 
 ## Win32 API 使用说明
 

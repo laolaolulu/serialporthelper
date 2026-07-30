@@ -16,7 +16,7 @@
 .\uninstall.ps1 -RestartPorts
 ```
 
-生成不包含 PFX 私钥的发布压缩包：
+生成不包含私钥的发布压缩包：
 
 ```powershell
 .\package-release.ps1
@@ -25,8 +25,8 @@
 完整安装已存在时安装脚本为幂等操作。发现部分安装或指定 `-ForceReinstall` 时，会先全量
 卸载再按 monitor、虚拟端口包、虚拟总线的顺序安装。安装失败会尝试全量清理。
 
-安装器要求两个 CAT 使用同一签名证书，并验证 `driver-test.cer` 与签名者一致。证书不受
-信任时只导入该公共证书。固定测试 PFX、`create-test-certificate.ps1` 和
-thumbprint 位于本目录，仅供本地测试签名使用；PFX 密码不写入脚本或发布包。
-SDK 资源准备脚本也会拒绝复制 PFX。测试驱动要求 Windows 已在
+安装器要求两个 CAT 使用同一签名证书，并验证 `WDRLocalTestCert.cer` 与签名者一致。
+证书不受信任时只导入该公共证书。`driver\sign-test.ps1` 会按照
+`windows-drivers-rs` 的约定，在当前用户的 `WDRTestCertStore` 中自动创建或复用
+`WDRLocalTestCert`；私钥不会复制到本目录或发布包。测试驱动要求 Windows 已在
 Test Signing 模式启动；退出码 `3010` 表示需要重启。

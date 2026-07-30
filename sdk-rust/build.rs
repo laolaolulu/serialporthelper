@@ -9,7 +9,7 @@ fn main() {
         "install.ps1",
         "uninstall.ps1",
         "restart-ports.ps1",
-        "driver-test.cer",
+        "WDRLocalTestCert.cer",
         "com_tool.inf",
         "com_tool.sys",
         "com_tool.cat",

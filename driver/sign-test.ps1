@@ -1,81 +1,62 @@
-[CmdletBinding(DefaultParameterSetName = 'Pfx')]
-param(
-    [Parameter(ParameterSetName = 'Pfx')]
-    [string]$PfxPath = '',
-    [Parameter(ParameterSetName = 'Pfx')]
-    [Security.SecureString]$PfxPassword,
-    [Parameter(Mandatory, ParameterSetName = 'Store')]
-    [string]$Thumbprint
-)
+[CmdletBinding()]
+param()
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'wdk-tools.ps1')
 
+# 先构建并验证 SYS/INF；CAT 必须等 SYS 签名后再生成，才能记录最终文件哈希。
+& (Join-Path $PSScriptRoot 'build.ps1') -SkipInf2Cat
+
+# 与 windows-drivers-rs 保持一致：证书保存在当前用户的专用测试证书库中。
+$CertificateStore = 'WDRTestCertStore'
+$CertificateName = 'WDRLocalTestCert'
 $InstallerRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'installer'
-$Catalogs = @('com_tool.cat', 'com_virtual.cat') |
-    ForEach-Object { Join-Path $InstallerRoot $_ }
-foreach ($Catalog in $Catalogs) {
+$CertificatePath = Join-Path $InstallerRoot 'WDRLocalTestCert.cer'
+
+$CertMgr = Find-WdkTool certmgr.exe
+$MakeCert = Find-WdkTool makecert.exe
+$SignTool = Find-WdkTool signtool.exe
+$Inf2Cat = Find-WdkTool Inf2Cat.exe @('x64', 'x86')
+
+# certmgr 找到证书时会同时导出公钥；返回 1 表示证书不存在，需要自动创建。
+& $CertMgr -put -s $CertificateStore -c -n $CertificateName $CertificatePath
+if ($LASTEXITCODE -eq 1) {
+    Invoke-NativeTool $MakeCert @(
+        '-r', '-pe', '-a', 'SHA256',
+        '-eku', '1.3.6.1.5.5.7.3.3',
+        '-ss', $CertificateStore,
+        '-n', "CN=$CertificateName",
+        $CertificatePath
+    ) 'automatic test certificate generation'
+}
+elseif ($LASTEXITCODE -ne 0) {
+    throw "Certificate lookup failed with exit code $LASTEXITCODE."
+}
+
+# 先签驱动二进制，再为最终文件生成目录。
+foreach ($DriverName in @('com_tool.sys', 'com_virtual.sys')) {
+    $Driver = Join-Path $InstallerRoot $DriverName
+    Invoke-NativeTool $SignTool @(
+        'sign', '/v', '/fd', 'SHA256',
+        '/s', $CertificateStore, '/n', $CertificateName,
+        $Driver
+    ) "SignTool for $DriverName"
+}
+Invoke-NativeTool $Inf2Cat @(
+    "/driver:$InstallerRoot", '/os:10_X64'
+) 'Inf2Cat'
+
+# 两个目录文件使用同一证书，安装器只需导入一份公共证书。
+foreach ($CatalogName in @('com_tool.cat', 'com_virtual.cat')) {
+    $Catalog = Join-Path $InstallerRoot $CatalogName
     if (-not (Test-Path -LiteralPath $Catalog -PathType Leaf)) {
         throw "Catalog not found: $Catalog"
     }
+    Invoke-NativeTool $SignTool @(
+        'sign', '/v', '/fd', 'SHA256',
+        '/s', $CertificateStore, '/n', $CertificateName,
+        $Catalog
+    ) "SignTool for $CatalogName"
 }
 
-$SignTool = Find-WdkTool signtool.exe
-$SignArguments = @('sign', '/v', '/fd', 'SHA256')
-$PasswordBuffer = [IntPtr]::Zero
-try {
-    if ($PSCmdlet.ParameterSetName -eq 'Store') {
-        # 证书库模式只接受确实包含私钥的当前用户证书。
-        $Thumbprint = $Thumbprint -replace '\s', ''
-        $Certificate = Get-ChildItem Cert:\CurrentUser\My |
-            Where-Object {
-                $_.Thumbprint -eq $Thumbprint -and $_.HasPrivateKey
-            } |
-            Select-Object -First 1
-        if (-not $Certificate) {
-            throw "Private key not found for certificate $Thumbprint in Cert:\CurrentUser\My."
-        }
-        $SignArguments += @('/s', 'My', '/sha1', $Thumbprint)
-    }
-    else {
-        # PFX 模式默认使用仓库固定测试证书；密码不写入脚本或日志。
-        if ([string]::IsNullOrWhiteSpace($PfxPath)) {
-            $PfxPath = Join-Path $InstallerRoot 'com-monitor-test.pfx'
-        }
-        $PfxPath = (Resolve-Path -LiteralPath $PfxPath).Path
-        if ($null -eq $PfxPassword) {
-            if (-not [string]::IsNullOrWhiteSpace(
-                    $env:SERIAL_PORT_HELPER_PFX_PASSWORD)) {
-                $PfxPassword = ConvertTo-SecureString `
-                    $env:SERIAL_PORT_HELPER_PFX_PASSWORD -AsPlainText -Force
-            }
-            elseif (-not [Console]::IsInputRedirected) {
-                $PfxPassword = Read-Host 'PFX password' -AsSecureString
-            }
-            else {
-                throw 'Provide -PfxPassword or SERIAL_PORT_HELPER_PFX_PASSWORD.'
-            }
-        }
-
-        # SignTool 只接受明文命令行参数，因此仅在调用期间临时展开 SecureString。
-        $PasswordBuffer =
-            [Runtime.InteropServices.Marshal]::SecureStringToBSTR($PfxPassword)
-        $Password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($PasswordBuffer)
-        $SignArguments += @('/f', $PfxPath, '/p', $Password)
-    }
-
-    foreach ($Catalog in $Catalogs) {
-        Invoke-NativeTool $SignTool ($SignArguments + $Catalog) "SignTool for $Catalog"
-    }
-}
-finally {
-    # 无论签名成功与否，都立即擦除保存 PFX 密码的非托管缓冲区。
-    if ($PasswordBuffer -ne [IntPtr]::Zero) {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($PasswordBuffer)
-    }
-    $SignArguments = $null
-    $Password = $null
-    $PfxPassword = $null
-}
-
-Write-Host 'Test-signed both driver catalogs.'
+Write-Host "Test-signed both driver packages with $CertificateName."

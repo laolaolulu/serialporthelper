@@ -19,7 +19,7 @@ $OutputPath = [IO.Path]::GetFullPath($OutputPath)
 $RelativeFiles = @(
     'com_tool.inf', 'com_tool.sys', 'com_tool.cat',
     'com_virtual.inf', 'com_virtual.sys', 'com_virtual.cat',
-    'driver-test.cer',
+    'WDRLocalTestCert.cer',
     'install.cmd', 'install.ps1',
     'uninstall.cmd', 'uninstall.ps1',
     'restart-ports.ps1',
@@ -50,9 +50,9 @@ if ($Thumbprints.Count -ne 1) {
 }
 $Certificate =
     [Security.Cryptography.X509Certificates.X509Certificate2]::new(
-        (Join-Path $PackageRoot 'driver-test.cer'))
+        (Join-Path $PackageRoot 'WDRLocalTestCert.cer'))
 if ($Certificate.Thumbprint -ne $Thumbprints[0]) {
-    throw 'driver-test.cer does not match the catalog signer.'
+    throw 'WDRLocalTestCert.cer does not match the catalog signer.'
 }
 
 $StagingParent = Join-Path ([IO.Path]::GetTempPath()) (

@@ -5,7 +5,7 @@ Signature   = "$WINDOWS NT$"
 Class       = Ports
 ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
-DriverVer = 07/29/2026,13.52.14.32
+DriverVer = 07/30/2026,15.4.9.261
 CatalogFile = com_virtual.cat
 PnpLockDown = 1
 

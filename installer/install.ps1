@@ -498,7 +498,7 @@ trap {
 
 Set-ChineseConsoleFont
 $PackageDirectory = (Resolve-Path $PackageDirectory).Path
-$CertificatePath = Join-Path $PackageDirectory 'driver-test.cer'
+$CertificatePath = Join-Path $PackageDirectory 'WDRLocalTestCert.cer'
 $ToolInf = Join-Path $PackageDirectory 'com_tool.inf'
 $VirtualInf = Join-Path $PackageDirectory 'com_virtual.inf'
 $Catalogs = @(
@@ -534,7 +534,7 @@ $Certificate =
     [Security.Cryptography.X509Certificates.X509Certificate2]::new(
         $CertificatePath)
 if ($Certificate.Thumbprint -ne $SignerThumbprints[0]) {
-    throw 'driver-test.cer does not match the catalog signer. (driver-test.cer 与驱动目录签名者不匹配。)'
+    throw 'WDRLocalTestCert.cer does not match the catalog signer. (WDRLocalTestCert.cer 与驱动目录签名者不匹配。)'
 }
 if ($ValidateOnly) {
     Write-Host (
@@ -563,7 +563,7 @@ if ($Signatures | Where-Object Status -ne 'Valid') {
             Get-AuthenticodeSignature -LiteralPath $_
         })
     if ($Signatures | Where-Object Status -ne 'Valid') {
-        throw 'Catalog signature validation failed after trusting driver-test.cer. (信任 driver-test.cer 后，驱动目录签名验证仍然失败。)'
+        throw 'Catalog signature validation failed after trusting WDRLocalTestCert.cer. (信任 WDRLocalTestCert.cer 后，驱动目录签名验证仍然失败。)'
     }
 }
 

@@ -725,8 +725,8 @@ fn extract_assets() -> Result<PathBuf> {
             include_bytes!("../assets/restart-ports.ps1").as_slice(),
         ),
         (
-            "driver-test.cer",
-            include_bytes!("../assets/driver-test.cer").as_slice(),
+            "WDRLocalTestCert.cer",
+            include_bytes!("../assets/WDRLocalTestCert.cer").as_slice(),
         ),
         (
             "com_tool.inf",
