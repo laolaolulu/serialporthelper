@@ -8,6 +8,8 @@
     <PackageId>Laolaolulu.SerialPort</PackageId>
     <AssemblyName>Laolaolulu.SerialPort</AssemblyName>
     <RootNamespace>Laolaolulu.SerialPort</RootNamespace>
+    <Title>laolaolulu.serialport</Title>
+    <Product>laolaolulu.serialport</Product>
     <Version>0.1.0</Version>
     <Authors>laolaolulu</Authors>
     <Description>Unified Windows x64 SDK for serial-port monitoring and virtual serial ports.</Description>

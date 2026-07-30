@@ -12,7 +12,7 @@ $LegacyMonitorService = 'com-monitor'
 $LegacyVirtualPortService = 'com-virtual-port'
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
-$ClaimsKey = 'HKLM:\SOFTWARE\SerialPort.Helper\ComDbClaims'
+$ClaimsKey = 'HKLM:\SOFTWARE\laolaolulu.serialport\ComDbClaims'
 
 function Set-ChineseConsoleFont {
     if ([Console]::IsOutputRedirected) {
@@ -417,7 +417,7 @@ if (-not (Test-Administrator)) {
     Invoke-ElevatedSelf
 }
 
-Write-Host 'Uninstalling the SerialPort.Helper driver suite... (正在卸载 SerialPort.Helper 驱动套件...)'
+Write-Host 'Uninstalling the laolaolulu.serialport driver suite... (正在卸载 laolaolulu.serialport 驱动套件...)'
 $RestartRequired = $false
 $HadMonitorState =
     (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService") -or

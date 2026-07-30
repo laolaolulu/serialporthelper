@@ -53,7 +53,7 @@ if (-not $Certificate) {
     $Certificate = New-SelfSignedCertificate `
         -Type CodeSigningCert `
         -Subject $Subject `
-        -FriendlyName 'SerialPort.Helper driver test signing' `
+        -FriendlyName 'laolaolulu.serialport driver test signing' `
         -CertStoreLocation 'Cert:\CurrentUser\My' `
         -KeyAlgorithm RSA `
         -KeyLength 3072 `

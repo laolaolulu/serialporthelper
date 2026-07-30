@@ -1,6 +1,7 @@
-# Laolaolulu.SerialPort .NET SDK 使用说明
+# laolaolulu.serialport .NET SDK 使用说明
 
-`Laolaolulu.SerialPort` 是面向 Windows x64 的统一串口 SDK，封装以下两个驱动包：
+`laolaolulu.serialport` 的 .NET 包和 C# 命名空间为 `Laolaolulu.SerialPort`。
+该 SDK 面向 Windows x64，封装以下两个驱动包：
 
 - `com-tool`：提供串口监控和虚拟串口总线。
 - `com-virtual`：提供虚拟串口功能。

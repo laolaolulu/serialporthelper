@@ -45,7 +45,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
             throw new ArgumentOutOfRangeException(nameof(options.InitializationTimeout));
 
         using var semaphore = new Semaphore(
-            1, 1, @"Global\SerialPort.Helper.Initialize");
+            1, 1, @"Global\laolaolulu.serialport.Initialize");
         var entered = await Task.Run(
             () => semaphore.WaitOne(options.InitializationTimeout),
             cancellationToken).ConfigureAwait(false);
@@ -63,7 +63,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
                 if (!options.AutoInstall)
                     throw new SerialPortHelperException(
                         SerialPortHelperErrorKind.NotInstalled,
-                        "The complete SerialPort.Helper driver suite is not installed.");
+                        "The complete laolaolulu.serialport driver suite is not installed.");
                 if (!IsTestSigningEnabled())
                     throw new SerialPortHelperException(
                         SerialPortHelperErrorKind.TestSigningRequired,
@@ -318,7 +318,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
         var assembly = typeof(SerialPortHelperSession).Assembly;
         var directory = Path.Combine(
             Path.GetTempPath(),
-            "SerialPort.Helper",
+            "laolaolulu.serialport",
             Convert.ToHexString(RandomNumberGenerator.GetBytes(12)));
         Directory.CreateDirectory(directory);
         foreach (var asset in assets)
@@ -347,7 +347,7 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
             RuntimeInformation.ProcessArchitecture != Architecture.X64)
             throw new SerialPortHelperException(
                 SerialPortHelperErrorKind.UnsupportedPlatform,
-                "SerialPort.Helper supports Windows x64 processes only.");
+                "laolaolulu.serialport supports Windows x64 processes only.");
     }
 
     public void Dispose()

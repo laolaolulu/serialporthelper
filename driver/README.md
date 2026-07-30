@@ -1,13 +1,13 @@
-# SerialPort.Helper drivers
+# laolaolulu.serialport drivers
 
-本目录是 SerialPort.Helper 的统一 Rust/KMDF 驱动 workspace，包含两个
+本目录是 laolaolulu.serialport 的统一 Rust/KMDF 驱动 workspace，包含两个
 Windows 10 1903+ x64 驱动：
 
 - `com-tool`：Ports 类全局 Upper Filter、根枚举虚拟串口总线、端口管理和
   两套 Win32 控制设备；
 - `com-virtual`：虚拟串口的 Ports 类功能驱动。
 
-`com-monitor-core` 和 `com-abi` 是静态链接到驱动的内部库，不生成
+`com-monitor` 和 `com-abi` 是静态链接到驱动的内部库，不生成
 `.sys`。
 所有驱动使用 KMDF 1.25，`windows-drivers-rs` 固定在提交
 `66223e9310a2fd1e9755c064228f4abd62a8c21f`。
@@ -31,22 +31,10 @@ Windows 10 1903+ x64 驱动：
 └── README.md
 ```
 
-monitor ABI 定义位于 `com-abi\src\monitor.rs`，虚拟串口 ABI 定义位于
-`com-abi\src\virtual_port.rs`。
-
 ## 构建与打包
 
 要求 Rust MSVC、LLVM、Visual Studio Build Tools、Windows SDK/WDK 和
 `x86_64-pc-windows-msvc` target：
-
-```powershell
-rustup target add x86_64-pc-windows-msvc
-Set-Location C:\SerialPortHelper\driver
-.\build.ps1 -CheckOnly
-.\build.ps1
-```
-
-也可以使用仓库的 cargo-make 任务：
 
 ```powershell
 cargo make driver-check
@@ -55,11 +43,7 @@ cargo make sign-test
 ```
 
 统一构建会生成两个 `.sys`、从根目录的两个 `.inx` 生成并验证 INF，随后生成两个
-catalog。输出目录为：
-
-```text
-C:\SerialPortHelper\installer
-```
+catalog。输出目录为：`\installer`
 
 主要输出文件：
 
@@ -73,10 +57,6 @@ installer
 └── com_virtual.cat
 ```
 
-`-CheckOnly` 只运行 Cargo workspace 检查，不生成或更新安装包。完整构建会调用
-StampInf、InfVerif 和 Inf2Cat；可在调试时使用 `-SkipInfVerif` 或 `-SkipInf2Cat`
-跳过对应步骤。
-
 ## 测试签名
 
 `sign-test.ps1` 默认读取固定测试私钥
@@ -88,7 +68,7 @@ StampInf、InfVerif 和 Inf2Cat；可在调试时使用 `-SkipInfVerif` 或 `-Sk
 如需生成测试证书，请在管理员 PowerShell 中运行：
 
 ```powershell
-C:\SerialPortHelper\installer\create-test-certificate.ps1 -ForceNew
+\installer\create-test-certificate.ps1 -ForceNew
 ```
 
 PFX 密码不写入脚本，签名时通过安全提示、`-PfxPassword` 或
@@ -103,8 +83,8 @@ Test Signing 模式启动。
 管理员 PowerShell：
 
 ```powershell
-C:\SerialPortHelper\installer\install.ps1
-C:\SerialPortHelper\installer\uninstall.ps1
+\installer\install.ps1
+\installer\uninstall.ps1
 ```
 
 统一安装器会验证两个 CAT 使用同一签名者，并只导入匹配的公共 `.cer` 到本机

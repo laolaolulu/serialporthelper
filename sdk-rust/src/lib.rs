@@ -92,7 +92,7 @@ pub struct Session {
 impl Session {
     pub fn initialize(options: Options) -> Result<Self> {
         let _guard = NamedMutex::acquire(
-            r"Global\SerialPort.Helper.Initialize",
+            r"Global\laolaolulu.serialport.Initialize",
             options.initialization_timeout,
         )?;
         let mut installation_changed = false;
@@ -101,7 +101,7 @@ impl Session {
             if !options.auto_install {
                 return Err(Error::new(
                     ErrorKind::NotInstalled,
-                    "the complete SerialPort.Helper driver suite is not installed",
+                    "the complete laolaolulu.serialport driver suite is not installed",
                 ));
             }
             if !test_signing_enabled()? {
@@ -752,7 +752,7 @@ fn extract_assets() -> Result<PathBuf> {
         .unwrap_or_default()
         .as_nanos();
     let directory = std::env::temp_dir()
-        .join("SerialPort.Helper")
+        .join("laolaolulu.serialport")
         .join(format!("{}-{suffix:x}", std::process::id()));
     fs::create_dir_all(&directory)
         .map_err(|error| Error::io(ErrorKind::InstallFailed, "create asset directory", error))?;

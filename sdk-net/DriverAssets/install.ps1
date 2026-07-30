@@ -548,7 +548,7 @@ if (-not (Test-Administrator)) {
     Invoke-ElevatedSelf
 }
 
-Write-Host 'Installing the SerialPort.Helper driver suite... (正在安装 SerialPort.Helper 驱动套件...)'
+Write-Host 'Installing the laolaolulu.serialport driver suite... (正在安装 laolaolulu.serialport 驱动套件...)'
 if ($Signatures | Where-Object Status -ne 'Valid') {
     foreach ($Store in @(
             'Cert:\LocalMachine\Root',

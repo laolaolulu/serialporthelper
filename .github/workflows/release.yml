@@ -112,7 +112,7 @@ jobs:
       - name: Pack NuGet SDK
         run: |
           $outputDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts\nuget'
-          dotnet pack .\sdk-net\SerialPort.Helper.csproj `
+          dotnet pack .\sdk-net\laolaolulu.serialport.csproj `
               --configuration Release `
               --output $outputDirectory `
               -p:Version=$env:RELEASE_VERSION
@@ -260,7 +260,7 @@ jobs:
           $packageVersion = [Uri]::EscapeDataString($env:RELEASE_VERSION)
           $versionUrl = "https://crates.io/api/v1/crates/$packageName/$packageVersion"
           $headers = @{
-              'User-Agent' = 'SerialPortHelper GitHub Actions release workflow'
+              'User-Agent' = 'laolaolulu.serialport GitHub Actions release workflow'
           }
           $versionExists = $false
           try {

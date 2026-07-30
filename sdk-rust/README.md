@@ -1,6 +1,9 @@
-# laolaolulu-serialport Rust SDK 使用说明
+# laolaolulu.serialport Rust SDK 使用说明
 
-`laolaolulu-serialport` 是面向 Windows x64 的统一串口 SDK，封装 `com-tool` 监控/虚拟总线驱动和 `com-virtual` 虚拟串口功能驱动。它支持自动检查和安装整套驱动、监控 COM 口，以及创建、收发和删除动态虚拟串口。
+`laolaolulu.serialport` 的 Rust crate 名称为 `laolaolulu-serialport`，代码导入名为
+`laolaolulu_serialport`。该 SDK 面向 Windows x64，封装 `com-tool` 监控/虚拟总线驱动
+和 `com-virtual` 虚拟串口功能驱动，支持自动检查和安装整套驱动、监控 COM 口，以及创建、
+收发和删除动态虚拟串口。
 
 ## 1. 运行环境和依赖
 

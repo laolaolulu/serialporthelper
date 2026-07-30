@@ -13,7 +13,7 @@ try
     await using var data = session.VirtualPorts.OpenMessageChannel();
     await data.WriteAsync(
         created.Port,
-        Encoding.UTF8.GetBytes("hello from Laolaolulu.SerialPort"));
+        Encoding.UTF8.GetBytes("hello from laolaolulu.serialport"));
 
     using var cancellation = new CancellationTokenSource();
     Console.CancelKeyPress += (_, eventArgs) =>

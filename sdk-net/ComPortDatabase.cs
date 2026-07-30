@@ -9,7 +9,7 @@ internal static class ComPortDatabase
     private const int ErrorSuccess = 0;
     private const int ErrorSharingViolation = 32;
     private const string ClaimsKey =
-        @"SOFTWARE\SerialPort.Helper\ComDbClaims";
+        @"SOFTWARE\laolaolulu.serialport\ComDbClaims";
 
     internal static ClaimResult Claim(ushort port)
     {

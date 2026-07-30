@@ -77,4 +77,4 @@ foreach ($Destination in $Destinations) {
     }
 }
 
-Write-Host 'Prepared unified SerialPort.Helper SDK driver assets.'
+Write-Host 'Prepared unified laolaolulu.serialport SDK driver assets.'
