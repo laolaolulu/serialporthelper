@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = $PSScriptRoot
 $RepositoryRoot = Split-Path -Parent $ProjectRoot
 $InstallerRoot = Join-Path $RepositoryRoot 'installer'
 if ([string]::IsNullOrWhiteSpace($PfxPath) -and

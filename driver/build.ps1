@@ -8,7 +8,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = $PSScriptRoot
 $TargetTriple = 'x86_64-pc-windows-msvc'
 $CargoArguments = @(
     $(if ($CheckOnly) { 'check' } else { 'build' })
@@ -93,16 +93,14 @@ try {
         (Join-Path $InstallerRoot 'com_tool.sys')
     Copy-Item -Force (Join-Path $BuildDirectory 'com_virtual.dll') `
         (Join-Path $InstallerRoot 'com_virtual.sys')
-    Copy-Item -Force (Join-Path $ProjectRoot 'inf\com_tool.inx') `
+    Copy-Item -Force (Join-Path $ProjectRoot 'com_tool.inx') `
         (Join-Path $InstallerRoot 'com_tool.inf')
-    Copy-Item -Force (Join-Path $ProjectRoot 'inf\com_virtual.inx') `
+    Copy-Item -Force (Join-Path $ProjectRoot 'com_virtual.inx') `
         (Join-Path $InstallerRoot 'com_virtual.inf')
 
     $PackageInclude = Join-Path $InstallerRoot 'include'
     $PackageDocs = Join-Path $InstallerRoot 'docs'
     New-Item -ItemType Directory -Force -Path $PackageInclude, $PackageDocs | Out-Null
-    Copy-Item -Force (Join-Path $ProjectRoot 'include\com_virtual.h') $PackageInclude
-    Copy-Item -Force (Join-Path $ProjectRoot 'docs\protocol.md') $PackageDocs
 
     $InfNames = @(
         'com_tool.inf'

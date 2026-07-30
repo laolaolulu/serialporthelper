@@ -23,9 +23,7 @@ $RelativeFiles = @(
     'install.cmd', 'install.ps1',
     'uninstall.cmd', 'uninstall.ps1',
     'restart-ports.ps1',
-    'README.md',
-    'include\com_virtual.h',
-    'docs\protocol.md'
+    'README.md'
 )
 foreach ($Relative in $RelativeFiles) {
     $Source = Join-Path $PackageRoot $Relative

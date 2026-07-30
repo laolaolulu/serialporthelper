@@ -36,10 +36,10 @@ PnP 枚举后会自动开始采集，拔出后停止，重插后自动恢复。
 
 ```text
 driver
-├── crates\com-monitor             # com-tool 静态监控核心
-├── crates\com-virtual-bus         # 生成 com_tool.sys
-├── inf\com_tool.inx               # 合并后的 x64 KMDF 驱动包
-└── scripts\build.ps1              # 两个驱动的统一构建与打包入口
+├── com-monitor                    # com-tool 静态监控核心
+├── com-virtual-bus                # 生成 com_tool.sys
+├── com_tool.inx                   # 合并后的 x64 KMDF 驱动包
+└── build.ps1                      # 两个驱动的统一构建与打包入口
 ```
 
 ## 构建
@@ -64,7 +64,7 @@ cargo install --locked cargo-make --no-default-features --features tls-native
 cargo make default
 ```
 
-`cargo make` 会调用统一的 `scripts\build.ps1`，构建两个驱动、Stamp 两个 INF，
+`cargo make` 会调用统一的 `build.ps1`，构建两个驱动、Stamp 两个 INF，
 运行 InfVerif/Inf2Cat，并把统一驱动包生成到：
 
 ```text

@@ -15,7 +15,7 @@ args = [
     "-ExecutionPolicy",
     "Bypass",
     "-File",
-    "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\build.ps1",
+    "${CARGO_MAKE_WORKING_DIRECTORY}\\build.ps1",
     "-Configuration",
     "debug",
     "-CheckOnly",
@@ -29,7 +29,7 @@ args = [
     "-ExecutionPolicy",
     "Bypass",
     "-File",
-    "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\build.ps1",
+    "${CARGO_MAKE_WORKING_DIRECTORY}\\build.ps1",
 ]
 
 [tasks.sign-test]
@@ -41,7 +41,7 @@ args = [
     "-ExecutionPolicy",
     "Bypass",
     "-File",
-    "${CARGO_MAKE_WORKING_DIRECTORY}\\scripts\\sign-test.ps1",
+    "${CARGO_MAKE_WORKING_DIRECTORY}\\sign-test.ps1",
 ]
 
 [tasks.default]
