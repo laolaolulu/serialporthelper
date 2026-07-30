@@ -14,7 +14,7 @@ use wdk_sys::{
 use crate::ring::EVENT_RING;
 use crate::{get_filter_device_context, io};
 use com_abi::monitor::{PORT_NAME_CHARS, parse_port_index};
-use com_driver_support::{ObjectAttributes, context_type_info};
+use com_support::{ObjectAttributes, context_type_info};
 
 crate::wdf_size_const!(
     WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,

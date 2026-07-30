@@ -20,7 +20,7 @@ use wdk_sys::{
 
 use crate::child::ChildIdentification;
 use crate::{complete, get_child_context};
-use com_driver_support::{ObjectAttributes, context_type_info};
+use com_support::{ObjectAttributes, context_type_info};
 
 // 常量或全局状态 WDF_IO_QUEUE_CONFIG_SIZE：保存长度、数量或容量限制。
 const WDF_IO_QUEUE_CONFIG_SIZE: u32 = size_of::<WDF_IO_QUEUE_CONFIG>() as u32;
@@ -46,9 +46,9 @@ static PENDING_CONTROL_WRITES: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(nul
 // 函数 create：创建并配置对应对象或设备资源。
 pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
     // 局部变量 sddl_buffer：保存当前处理的二进制数据或缓冲区。
-    let sddl_buffer = wide_null("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)");
+    let sddl_buffer = com_support::wide_null("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)");
     // 局部变量 sddl：保存当前处理步骤所需的中间值。
-    let mut sddl = unicode_string(&sddl_buffer);
+    let mut sddl = com_support::unicode_string(&sddl_buffer);
     // 局部变量 init：保存当前处理步骤所需的中间值。
     let mut init = unsafe {
         call_unsafe_wdf_function_binding!(WdfControlDeviceInitAllocate, driver, &mut sddl)
@@ -57,9 +57,9 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
         return wdk_sys::STATUS_INSUFFICIENT_RESOURCES;
     }
     // 局部变量 name_buffer：保存当前处理的二进制数据或缓冲区。
-    let name_buffer = wide_null(r"\Device\com-virtual");
+    let name_buffer = com_support::wide_null(r"\Device\com-virtual");
     // 局部变量 name：保存名称、路径或文本配置值。
-    let mut name = unicode_string(&name_buffer);
+    let mut name = com_support::unicode_string(&name_buffer);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status =
         unsafe { call_unsafe_wdf_function_binding!(WdfDeviceInitAssignName, init, &mut name) };
@@ -118,9 +118,9 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
         return status;
     }
     // 局部变量 link_buffer：保存当前处理的二进制数据或缓冲区。
-    let link_buffer = wide_null(r"\DosDevices\com-virtual");
+    let link_buffer = com_support::wide_null(r"\DosDevices\com-virtual");
     // 局部变量 link：保存当前处理步骤所需的中间值。
-    let mut link = unicode_string(&link_buffer);
+    let mut link = com_support::unicode_string(&link_buffer);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(WdfDeviceCreateSymbolicLink, device, &mut link)
@@ -850,26 +850,4 @@ unsafe fn write_output<T: Copy>(request: WDFREQUEST, output_size: usize, value: 
     complete(request, STATUS_SUCCESS, size_of::<T>());
 }
 
-// 函数 wide_null：封装对应处理步骤，并集中管理其状态与错误边界。
-fn wide_null(value: &str) -> [u16; 64] {
-    // 局部变量 output：保存当前处理的二进制数据或缓冲区。
-    let mut output = [0u16; 64];
-    for (index, ch) in value.encode_utf16().take(output.len() - 1).enumerate() {
-        output[index] = ch;
-    }
-    output
-}
 
-// 函数 unicode_string：封装对应处理步骤，并集中管理其状态与错误边界。
-fn unicode_string(buffer: &[u16]) -> UNICODE_STRING {
-    // 局部变量 chars：保存当前处理步骤所需的中间值。
-    let chars = buffer
-        .iter()
-        .position(|ch| *ch == 0)
-        .unwrap_or(buffer.len());
-    UNICODE_STRING {
-        Length: (chars * 2) as u16,
-        MaximumLength: (buffer.len() * 2) as u16,
-        Buffer: buffer.as_ptr().cast_mut(),
-    }
-}

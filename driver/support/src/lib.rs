@@ -306,3 +306,57 @@ impl<T> Drop for SpinLockGuard<'_, T> {
         unsafe { call_unsafe_wdf_function_binding!(WdfSpinLockRelease, self.lock) };
     }
 }
+
+
+// 函数 wide_null：将 Rust 字符串转为固定容量 NUL 结尾 UTF-16 数组。
+pub fn wide_null(value: &str) -> [u16; 64] {
+    let mut output = [0u16; 64];
+    for (index, ch) in value.encode_utf16().take(output.len() - 1).enumerate() {
+        output[index] = ch;
+    }
+    output
+}
+
+// 函数 unicode_string：在现有 UTF-16 缓冲区上构建借用的 UNICODE_STRING。
+pub fn unicode_string(buffer: &[u16]) -> wdk_sys::UNICODE_STRING {
+    let chars = buffer
+        .iter()
+        .position(|ch| *ch == 0)
+        .unwrap_or(buffer.len());
+    wdk_sys::UNICODE_STRING {
+        Length: (chars * 2) as u16,
+        MaximumLength: (buffer.len() * 2) as u16,
+        Buffer: buffer.as_ptr().cast_mut(),
+    }
+}
+
+// 函数 complete_request：以指定状态和返回长度完成 WDF 请求。
+pub fn complete_request(request: wdk_sys::WDFREQUEST, status: wdk_sys::NTSTATUS, information: usize) {
+    unsafe {
+        wdk_sys::call_unsafe_wdf_function_binding!(
+            WdfRequestCompleteWithInformation,
+            request,
+            status,
+            information as u64,
+        );
+    }
+}
+
+// 函数 copy_wide：将 Rust 字符串复制到固定容量 UTF-16 缓冲区，预留 NUL 空间。
+pub fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
+    for (index, ch) in value.encode_utf16().take(N - 1).enumerate() {
+        output[index] = ch;
+    }
+}
+
+// 函数 append_wide：向 NUL 结尾的缓冲区末尾追加固定大小 UTF-16 片段。
+pub fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u16; M]) {
+    let mut cursor = output.iter().position(|ch| *ch == 0).unwrap_or(N);
+    for &ch in value {
+        if ch == 0 || cursor == N - 1 {
+            break;
+        }
+        output[cursor] = ch;
+        cursor += 1;
+    }
+}

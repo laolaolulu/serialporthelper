@@ -17,7 +17,7 @@ use wdk_sys::{
 
 use crate::serial::*;
 use crate::{ChildContext, complete};
-use com_driver_support::{ObjectAttributes, Request, context_type_info};
+use com_support::{ObjectAttributes, Request, context_type_info};
 
 // 常量或全局状态 RX_TAG：保存当前处理步骤所需的中间值。
 const RX_TAG: u32 = u32::from_be_bytes(*b"rxvC");
@@ -66,9 +66,9 @@ pub unsafe extern "C" fn evt_child_create(
     // 局部变量 description：保存当前处理步骤所需的中间值。
     let description = unsafe { &*description.cast::<ChildIdentification>() };
     // 局部变量 device_id_buffer：保存当前处理的二进制数据或缓冲区。
-    let device_id_buffer = wide_null(r"COMVIRTUAL\PORT");
+    let device_id_buffer = com_support::wide_null(r"COMVIRTUAL\PORT");
     // 局部变量 device_id：保存当前对象的编号、位置或唯一标识。
-    let mut device_id = unicode_string(&device_id_buffer);
+    let mut device_id = com_support::unicode_string(&device_id_buffer);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(WdfPdoInitAssignDeviceID, child_init, &mut device_id)
@@ -94,7 +94,7 @@ pub unsafe extern "C" fn evt_child_create(
         *target = source;
     }
     // 局部变量 instance_id：保存当前对象的编号、位置或唯一标识。
-    let mut instance_id = unicode_string(&instance_buffer);
+    let mut instance_id = com_support::unicode_string(&instance_buffer);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(WdfPdoInitAssignInstanceID, child_init, &mut instance_id,)
@@ -112,11 +112,11 @@ pub unsafe extern "C" fn evt_child_create(
         *target = source;
     }
     // 局部变量 device_text：保存名称、路径或文本配置值。
-    let mut device_text = unicode_string(&text_buffer);
+    let mut device_text = com_support::unicode_string(&text_buffer);
     // 局部变量 location_buffer：保存当前处理的二进制数据或缓冲区。
-    let location_buffer = wide_null("com-tool bus");
+    let location_buffer = com_support::wide_null("com-tool bus");
     // 局部变量 location：保存当前处理步骤所需的中间值。
-    let mut location = unicode_string(&location_buffer);
+    let mut location = com_support::unicode_string(&location_buffer);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
@@ -967,31 +967,5 @@ extern "C" fn evt_child_cleanup(object: WDFOBJECT) {
     }
 }
 
-// 函数 wide_null：封装对应处理步骤，并集中管理其状态与错误边界。
-fn wide_null(value: &str) -> [u16; 64] {
-    // 局部变量 output：保存当前处理的二进制数据或缓冲区。
-    let mut output = [0u16; 64];
-    copy_wide(&mut output, value);
-    output
-}
 
-// 函数 copy_wide：复制或组合数据并生成完整结果。
-fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
-    for (index, ch) in value.encode_utf16().take(N - 1).enumerate() {
-        output[index] = ch;
-    }
-}
 
-// 函数 unicode_string：封装对应处理步骤，并集中管理其状态与错误边界。
-fn unicode_string(buffer: &[u16]) -> UNICODE_STRING {
-    // 局部变量 chars：保存当前处理步骤所需的中间值。
-    let chars = buffer
-        .iter()
-        .position(|ch| *ch == 0)
-        .unwrap_or(buffer.len());
-    UNICODE_STRING {
-        Length: (chars * 2) as u16,
-        MaximumLength: (buffer.len() * 2) as u16,
-        Buffer: buffer.as_ptr().cast_mut(),
-    }
-}

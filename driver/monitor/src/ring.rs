@@ -18,7 +18,7 @@ use com_abi::monitor::{
     Direction, EVENT_FLAG_READER_OVERFLOW, EVENT_FLAG_TRUNCATED, EVENT_MAGIC, EventHeader,
     MAX_MONITORED_PORTS, MAX_PAYLOAD, PortList, PortStatus, format_port_name,
 };
-use com_driver_support::SpinLockGuard;
+use com_support::SpinLockGuard;
 
 // 常量或全局状态 RING_TAG：保存当前处理步骤所需的中间值。
 const RING_TAG: ULONG = u32::from_be_bytes(*b"nMCm");

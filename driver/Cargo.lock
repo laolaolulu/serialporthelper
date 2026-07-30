@@ -222,15 +222,6 @@ name = "com-abi"
 version = "0.1.0"
 
 [[package]]
-name = "com-support"
-version = "0.1.0"
-dependencies = [
- "paste",
- "wdk",
- "wdk-sys",
-]
-
-[[package]]
 name = "com-monitor"
 version = "0.1.0"
 dependencies = [
@@ -243,12 +234,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "com-support"
+version = "0.1.0"
+dependencies = [
+ "paste",
+ "wdk",
+ "wdk-sys",
+]
+
+[[package]]
 name = "com-tool"
 version = "0.1.0"
 dependencies = [
  "com-abi",
- "com-support",
  "com-monitor",
+ "com-support",
  "paste",
  "wdk",
  "wdk-build",

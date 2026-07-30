@@ -23,7 +23,7 @@ use wdk_sys::{
     call_unsafe_wdf_function_binding,
 };
 
-use com_driver_support::{ObjectAttributes, context_type_info};
+use com_support::{ObjectAttributes, context_type_info};
 
 macro_rules! wdf_size_const {
     ($name:ident, $ty:ty) => {
@@ -47,7 +47,7 @@ pub struct PortFdoContext {
     port: u16,
     map_created: u8,
 }
-com_driver_support::declare_context_type!(PortFdoContext);
+com_support::declare_context_type!(PortFdoContext);
 
 // 常量或全局状态 GUID_DEVINTERFACE_COMPORT：保存当前对象的编号、位置或唯一标识。
 const GUID_DEVINTERFACE_COMPORT: wdk_sys::GUID = wdk_sys::GUID {
@@ -221,10 +221,10 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     let port_name = com_abi::virtual_port::format_port_number(port);
     // 局部变量 link_buffer：保存当前处理的二进制数据或缓冲区。
     let mut link_buffer = [0u16; 32];
-    copy_wide(&mut link_buffer, r"\DosDevices\");
-    append_wide(&mut link_buffer, &port_name);
+    com_support::copy_wide(&mut link_buffer, r"\DosDevices\");
+    com_support::append_wide(&mut link_buffer, &port_name);
     // 局部变量 link：保存当前处理步骤所需的中间值。
-    let mut link = unicode_string(&link_buffer);
+    let mut link = com_support::unicode_string(&link_buffer);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(WdfDeviceCreateSymbolicLink, device, &mut link)
@@ -277,11 +277,11 @@ unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
 
     // 局部变量 friendly_name：保存名称、路径或文本配置值。
     let mut friendly_name = [0u16; 64];
-    copy_wide(&mut friendly_name, "com-virtual (");
+    com_support::copy_wide(&mut friendly_name, "com-virtual (");
     // 局部变量 port_name：保存名称、路径或文本配置值。
     let port_name = com_abi::virtual_port::format_port_number(port);
-    append_wide(&mut friendly_name, &port_name);
-    append_wide(&mut friendly_name, &[b')' as u16, 0]);
+    com_support::append_wide(&mut friendly_name, &port_name);
+    com_support::append_wide(&mut friendly_name, &[b')' as u16, 0]);
     // 局部变量 length：保存长度、数量或容量限制。
     let length = friendly_name
         .iter()
@@ -351,7 +351,7 @@ fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
 
 // 函数 evt_file_create：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_file_create(_device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
-    complete(request, STATUS_SUCCESS, 0);
+    com_support::complete_request(request, STATUS_SUCCESS, 0);
 }
 
 // 函数 evt_file_close：封装对应处理步骤，并集中管理其状态与错误边界。
@@ -415,7 +415,7 @@ fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
             // 局部变量 status：保存操作返回的状态码或结果。
             let status = call_unsafe_wdf_function_binding!(WdfRequestGetStatus, request);
             record_port_diagnostic("ComVirtualSendStatus", status as u32);
-            complete(request, status, 0);
+            com_support::complete_request(request, status, 0);
         }
     }
 }
@@ -502,9 +502,9 @@ unsafe fn read_port_number_from_init(device_init: *mut WDFDEVICE_INIT) -> Option
 // 函数 record_port_diagnostic：封装对应处理步骤，并集中管理其状态与错误边界。
 fn record_port_diagnostic(name: &str, value: u32) {
     // 局部变量 service：保存对应的系统资源或同步对象句柄。
-    let service = wide_null("com-virtual");
+    let service = com_support::wide_null("com-virtual");
     // 局部变量 value_name：保存名称、路径或文本配置值。
-    let value_name = wide_null(name);
+    let value_name = com_support::wide_null(name);
     unsafe {
         // 局部变量 _：保存当前处理步骤所需的中间值。
         let _ = wdk_sys::ntddk::RtlWriteRegistryValue(
@@ -538,13 +538,13 @@ unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
         return status;
     }
     // 局部变量 value_buffer：保存当前处理的二进制数据或缓冲区。
-    let value_buffer = wide_null("PortName");
+    let value_buffer = com_support::wide_null("PortName");
     // 局部变量 value_name：保存名称、路径或文本配置值。
-    let mut value_name = unicode_string(&value_buffer);
+    let mut value_name = com_support::unicode_string(&value_buffer);
     // 局部变量 port_name：保存名称、路径或文本配置值。
     let port_name = com_abi::virtual_port::format_port_number(port);
     // 局部变量 value：保存名称、路径或文本配置值。
-    let mut value = unicode_string(&port_name);
+    let mut value = com_support::unicode_string(&port_name);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
@@ -562,9 +562,9 @@ unsafe fn write_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
 // 函数 write_serialcomm_map：编码或写入目标数据结构。
 unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) -> NTSTATUS {
     // 局部变量 subkey_buffer：保存当前处理的二进制数据或缓冲区。
-    let subkey_buffer = wide_null("SERIALCOMM");
+    let subkey_buffer = com_support::wide_null("SERIALCOMM");
     // 局部变量 subkey：保存名称、路径或文本配置值。
-    let mut subkey = unicode_string(&subkey_buffer);
+    let mut subkey = com_support::unicode_string(&subkey_buffer);
     // 局部变量 key：保存名称、路径或文本配置值。
     let mut key: WDFKEY = null_mut();
     // 局部变量 status：保存操作返回的状态码或结果。
@@ -584,9 +584,9 @@ unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) 
     // 局部变量 value_buffer：保存当前处理的二进制数据或缓冲区。
     let value_buffer = serialcomm_value_name(port);
     // 局部变量 value_name：保存名称、路径或文本配置值。
-    let mut value_name = unicode_string(&value_buffer);
+    let mut value_name = com_support::unicode_string(&value_buffer);
     // 局部变量 value：保存名称、路径或文本配置值。
-    let mut value = unicode_string(port_name);
+    let mut value = com_support::unicode_string(port_name);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
@@ -604,9 +604,9 @@ unsafe fn write_serialcomm_map(device: WDFDEVICE, port: u16, port_name: &[u16]) 
 // 函数 remove_serialcomm_map：移除指定对象并清理关联状态。
 unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
     // 局部变量 subkey_buffer：保存当前处理的二进制数据或缓冲区。
-    let subkey_buffer = wide_null("SERIALCOMM");
+    let subkey_buffer = com_support::wide_null("SERIALCOMM");
     // 局部变量 subkey：保存名称、路径或文本配置值。
-    let mut subkey = unicode_string(&subkey_buffer);
+    let mut subkey = com_support::unicode_string(&subkey_buffer);
     // 局部变量 key：保存名称、路径或文本配置值。
     let mut key: WDFKEY = null_mut();
     // 局部变量 status：保存操作返回的状态码或结果。
@@ -626,7 +626,7 @@ unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
     // 局部变量 value_buffer：保存当前处理的二进制数据或缓冲区。
     let value_buffer = serialcomm_value_name(port);
     // 局部变量 value_name：保存名称、路径或文本配置值。
-    let mut value_name = unicode_string(&value_buffer);
+    let mut value_name = com_support::unicode_string(&value_buffer);
     // 局部变量 status：保存操作返回的状态码或结果。
     let status =
         unsafe { call_unsafe_wdf_function_binding!(WdfRegistryRemoveValue, key, &mut value_name) };
@@ -639,68 +639,14 @@ unsafe fn remove_serialcomm_map(device: WDFDEVICE, port: u16) -> NTSTATUS {
 fn serialcomm_value_name(port: u16) -> [u16; 32] {
     // 局部变量 value：保存名称、路径或文本配置值。
     let mut value = [0u16; 32];
-    copy_wide(&mut value, "com-virtual-");
+    com_support::copy_wide(&mut value, "com-virtual-");
     // 局部变量 port_name：保存名称、路径或文本配置值。
     let port_name = com_abi::virtual_port::format_port_number(port);
-    append_wide(&mut value, &port_name);
+    com_support::append_wide(&mut value, &port_name);
     value
 }
 
-/// 以指定状态和返回长度完成 WDF 请求。
-// 函数 complete：完成挂起操作并回传状态和结果长度。
-fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
-    unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfRequestCompleteWithInformation,
-            request,
-            status,
-            information as u64,
-        );
-    }
-}
 
-/// 把 Rust 字符串转换为固定容量 UTF-16 NUL 结尾数组。
-// 函数 wide_null：封装对应处理步骤，并集中管理其状态与错误边界。
-fn wide_null(value: &str) -> [u16; 64] {
-    // 局部变量 output：保存当前处理的二进制数据或缓冲区。
-    let mut output = [0u16; 64];
-    copy_wide(&mut output, value);
-    output
-}
 
-/// 在容量范围内复制 UTF-16 字符串并保留结尾 NUL。
-// 函数 copy_wide：复制或组合数据并生成完整结果。
-fn copy_wide<const N: usize>(output: &mut [u16; N], value: &str) {
-    for (index, ch) in value.encode_utf16().take(N - 1).enumerate() {
-        output[index] = ch;
-    }
-}
 
-/// 把一个固定 UTF-16 片段追加到目标数组末尾。
-// 函数 append_wide：添加并登记指定对象。
-fn append_wide<const N: usize, const M: usize>(output: &mut [u16; N], value: &[u16; M]) {
-    // 局部变量 cursor：保存当前处理步骤所需的中间值。
-    let mut cursor = output.iter().position(|ch| *ch == 0).unwrap_or(N);
-    for &ch in value {
-        if ch == 0 || cursor == N - 1 {
-            break;
-        }
-        output[cursor] = ch;
-        cursor += 1;
-    }
-}
 
-/// 为现有 UTF-16 缓冲区构造借用式 UNICODE_STRING。
-// 函数 unicode_string：封装对应处理步骤，并集中管理其状态与错误边界。
-fn unicode_string(buffer: &[u16]) -> UNICODE_STRING {
-    // 局部变量 chars：保存当前处理步骤所需的中间值。
-    let chars = buffer
-        .iter()
-        .position(|ch| *ch == 0)
-        .unwrap_or(buffer.len());
-    UNICODE_STRING {
-        Length: (chars * 2) as u16,
-        MaximumLength: (buffer.len() * 2) as u16,
-        Buffer: buffer.as_ptr().cast_mut(),
-    }
-}

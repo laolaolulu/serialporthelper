@@ -39,19 +39,19 @@ pub(crate) use wdf_size_const;
 pub struct FilterDeviceContext {
     pub port_index: AtomicU16,
 }
-com_driver_support::declare_context_type!(FilterDeviceContext);
+com_support::declare_context_type!(FilterDeviceContext);
 
 // 结构体 RequestContext：集中表达该模块中的相关数据和行为。
 pub struct RequestContext {
     pub process_id: u32,
 }
-com_driver_support::declare_context_type!(RequestContext);
+com_support::declare_context_type!(RequestContext);
 
 // 结构体 ClientContext：集中表达该模块中的相关数据和行为。
 pub struct ClientContext {
     pub cursor: u64,
 }
-com_driver_support::declare_context_type_with_name!(ClientContext, get_client_context);
+com_support::declare_context_type_with_name!(ClientContext, get_client_context);
 
 /// Initializes the monitor subsystem after the containing driver created its
 /// WDFDRIVER.
@@ -102,18 +102,7 @@ pub extern "C" fn evt_driver_device_add(
     device::evt_driver_device_add(driver, device_init)
 }
 
-// 函数 complete_request：完成挂起操作并回传状态和结果长度。
-pub(crate) fn complete_request(request: WDFREQUEST, status: NTSTATUS, information: usize) {
-    // SAFETY: Callers own an uncompleted request.
-    unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfRequestCompleteWithInformation,
-            request,
-            status,
-            information as u64,
-        );
-    }
-}
+pub(crate) use com_support::complete_request;
 
 // 函数 record_init_status：封装对应处理步骤，并集中管理其状态与错误边界。
 pub(crate) fn record_init_status(registry_path: PCUNICODE_STRING, stage: u32, status: NTSTATUS) {
@@ -134,9 +123,9 @@ pub(crate) fn record_init_status(registry_path: PCUNICODE_STRING, stage: u32, st
     }
 
     // 局部变量 stage_name：保存名称、路径或文本配置值。
-    let stage_name = wide_null("ComMonitorInitStage");
+    let stage_name = com_support::wide_null("ComMonitorInitStage");
     // 局部变量 status_name：保存名称、路径或文本配置值。
-    let status_name = wide_null("ComMonitorInitStatus");
+    let status_name = com_support::wide_null("ComMonitorInitStatus");
     // 局部变量 status_value：保存名称、路径或文本配置值。
     let status_value = status as u32;
     // SAFETY: All strings are null-terminated, and value pointers are valid
@@ -163,12 +152,3 @@ pub(crate) fn record_init_status(registry_path: PCUNICODE_STRING, stage: u32, st
     }
 }
 
-// 函数 wide_null：封装对应处理步骤，并集中管理其状态与错误边界。
-fn wide_null(value: &str) -> [u16; 64] {
-    // 局部变量 output：保存当前处理的二进制数据或缓冲区。
-    let mut output = [0u16; 64];
-    for (index, ch) in value.encode_utf16().take(output.len() - 1).enumerate() {
-        output[index] = ch;
-    }
-    output
-}

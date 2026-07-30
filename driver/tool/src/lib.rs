@@ -27,7 +27,7 @@ use wdk_sys::{
 };
 
 use crate::serial::SerialSettings;
-use com_driver_support::ObjectAttributes;
+use com_support::ObjectAttributes;
 
 // 常量或全局状态 WDF_DRIVER_CONFIG_SIZE：保存长度、数量或容量限制。
 const WDF_DRIVER_CONFIG_SIZE: u32 = core::mem::size_of::<WDF_DRIVER_CONFIG>() as u32;
@@ -50,7 +50,7 @@ pub struct ChildContext {
     pub pending_waits: WDFQUEUE,
     pub settings: SerialSettings,
 }
-com_driver_support::declare_context_type!(ChildContext);
+com_support::declare_context_type!(ChildContext);
 
 // 结构体 ControlRequestContext：集中表达该模块中的相关数据和行为。
 pub struct ControlRequestContext {
@@ -59,7 +59,7 @@ pub struct ControlRequestContext {
     pub instance_id: u64,
     pub timer: wdk_sys::WDFTIMER,
 }
-com_driver_support::declare_context_type!(ControlRequestContext);
+com_support::declare_context_type!(ControlRequestContext);
 
 #[unsafe(export_name = "DriverEntry")]
 // 函数 driver_entry：封装对应处理步骤，并集中管理其状态与错误边界。
@@ -333,9 +333,9 @@ extern "C" fn evt_bus_device_add(
 // 函数 record_bus_diagnostic：封装对应处理步骤，并集中管理其状态与错误边界。
 pub(crate) fn record_bus_diagnostic(name: &str, value: u32) {
     // 局部变量 service：保存对应的系统资源或同步对象句柄。
-    let service = wide_null("com-tool");
+    let service = com_support::wide_null("com-tool");
     // 局部变量 value_name：保存名称、路径或文本配置值。
-    let value_name = wide_null(name);
+    let value_name = com_support::wide_null(name);
     unsafe {
         // 局部变量 _：保存当前处理步骤所需的中间值。
         let _ = wdk_sys::ntddk::RtlWriteRegistryValue(
@@ -349,24 +349,6 @@ pub(crate) fn record_bus_diagnostic(name: &str, value: u32) {
     }
 }
 
-// 函数 wide_null：封装对应处理步骤，并集中管理其状态与错误边界。
-fn wide_null(value: &str) -> [u16; 64] {
-    // 局部变量 output：保存当前处理的二进制数据或缓冲区。
-    let mut output = [0u16; 64];
-    for (index, ch) in value.encode_utf16().take(output.len() - 1).enumerate() {
-        output[index] = ch;
-    }
-    output
-}
 
 // 函数 complete：完成挂起操作并回传状态和结果长度。
-pub(crate) fn complete(request: WDFREQUEST, status: NTSTATUS, information: usize) {
-    unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfRequestCompleteWithInformation,
-            request,
-            status,
-            information as u64,
-        );
-    }
-}
+pub(crate) use com_support::complete_request as complete;
