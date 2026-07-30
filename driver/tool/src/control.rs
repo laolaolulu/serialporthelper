@@ -3,10 +3,8 @@ use core::ptr::null_mut;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 use com_abi::virtual_port::{
-    ABI_VERSION, AddPortRequest, AddPortResult, FrameHeader, IOCTL_ADD_PORT,
-    IOCTL_CLAIM_DATA_CHANNEL, IOCTL_GET_VERSION, IOCTL_QUERY_PORTS, IOCTL_REMOVE_PORT,
-    MAX_FRAME_PAYLOAD, MAX_PORTS, OUTBOUND_SLOT_COUNT, PORT_RX_CAPACITY, PortList, PortState,
-    RemovePortRequest, Version,
+    AddPortRequest, AddPortResult, FrameHeader, IOCTL_ADD_PORT, IOCTL_CLAIM_DATA_CHANNEL,
+    IOCTL_QUERY_PORTS, IOCTL_REMOVE_PORT, PortList, PortState, RemovePortRequest,
 };
 use wdk::nt_success;
 use wdk_sys::{
@@ -19,8 +17,8 @@ use wdk_sys::{
 };
 
 use crate::child::ChildIdentification;
-use crate::wdf_compat::ObjectAttributes;
 use crate::{complete, get_child_context};
+use com_driver_support::{ObjectAttributes, context_type_info};
 
 const WDF_IO_QUEUE_CONFIG_SIZE: u32 = size_of::<WDF_IO_QUEUE_CONFIG>() as u32;
 const WDF_FILEOBJECT_CONFIG_SIZE: u32 = size_of::<WDF_FILEOBJECT_CONFIG>() as u32;
@@ -57,9 +55,7 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
             _WDF_DEVICE_IO_TYPE::WdfDeviceIoBuffered,
         );
     }
-    let mut request_attributes = ObjectAttributes::new(crate::wdf_context::context_type_info!(
-        ControlRequestContext
-    ));
+    let mut request_attributes = ObjectAttributes::new(context_type_info!(ControlRequestContext));
     unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceInitSetRequestAttributes,
@@ -279,7 +275,6 @@ extern "C" fn evt_ioctl(
 ) {
     unsafe {
         match code {
-            IOCTL_GET_VERSION => ioctl_get_version(request, output_size),
             IOCTL_CLAIM_DATA_CHANNEL => ioctl_claim(request),
             IOCTL_ADD_PORT => ioctl_add(request, input_size, output_size),
             IOCTL_REMOVE_PORT => ioctl_remove(request, input_size),
@@ -287,18 +282,6 @@ extern "C" fn evt_ioctl(
             _ => complete(request, STATUS_INVALID_DEVICE_REQUEST, 0),
         }
     }
-}
-
-unsafe fn ioctl_get_version(request: WDFREQUEST, output_size: usize) {
-    let version = Version {
-        abi_version: ABI_VERSION,
-        frame_header_size: FrameHeader::size(),
-        max_ports: MAX_PORTS as u32,
-        max_frame_payload: MAX_FRAME_PAYLOAD as u32,
-        outbound_slot_count: OUTBOUND_SLOT_COUNT as u32,
-        port_rx_capacity: PORT_RX_CAPACITY as u32,
-    };
-    unsafe { write_output(request, output_size, &version) };
 }
 
 unsafe fn ioctl_claim(request: WDFREQUEST) {

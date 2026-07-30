@@ -11,8 +11,8 @@ mod virtual_port;
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Direction, Event, EventFlags};
 pub use virtual_port::{
-    FrameChannel, MessageChannel, VirtualDriverVersion, VirtualFrame, VirtualFrameFlags,
-    VirtualMessage, VirtualPortInfo, VirtualPortState, VirtualPorts,
+    FrameChannel, MessageChannel, VirtualFrame, VirtualFrameFlags, VirtualMessage, VirtualPortInfo,
+    VirtualPortState, VirtualPorts,
 };
 
 use event::parse_events;
@@ -65,14 +65,6 @@ impl Default for Options {
             force_reinstall: false,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DriverVersion {
-    pub abi_version: u16,
-    pub event_header_size: u16,
-    pub max_payload: u32,
-    pub max_monitored_ports: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,7 +157,6 @@ pub struct Monitor {
     handle: HANDLE,
     read_buffer_size: usize,
     pending: Mutex<VecDeque<Event>>,
-    version: DriverVersion,
 }
 
 unsafe impl Send for Monitor {}
@@ -176,7 +167,7 @@ impl Monitor {
         if read_buffer_size < EVENT_HEADER_SIZE {
             return Err(Error::new(
                 ErrorKind::Protocol,
-                "monitor_read_buffer_size must be at least 120 bytes",
+                "monitor_read_buffer_size must be at least 112 bytes",
             ));
         }
         let path = wide(DEVICE_PATH);
@@ -198,35 +189,11 @@ impl Monitor {
             ));
         }
 
-        let version = match query_version(handle) {
-            Ok(value) => value,
-            Err(error) => {
-                unsafe { CloseHandle(handle) };
-                return Err(error);
-            }
-        };
-        if version.abi_version != ABI_VERSION
-            || version.event_header_size as usize != EVENT_HEADER_SIZE
-        {
-            unsafe { CloseHandle(handle) };
-            return Err(Error::new(
-                ErrorKind::AbiMismatch,
-                format!(
-                    "driver ABI {}/{} is incompatible",
-                    version.abi_version, version.event_header_size
-                ),
-            ));
-        }
         Ok(Self {
             handle,
             read_buffer_size,
             pending: Mutex::new(VecDeque::new()),
-            version,
         })
-    }
-
-    pub fn version(&self) -> DriverVersion {
-        self.version
     }
 
     pub fn add_port(&self, name: &str) -> Result<()> {
@@ -334,17 +301,6 @@ impl Iterator for Events<'_> {
     }
 }
 
-fn query_version(handle: HANDLE) -> Result<DriverVersion> {
-    let mut output = [0u8; 12];
-    ioctl(handle, IOCTL_GET_VERSION, None, Some(&mut output))?;
-    Ok(DriverVersion {
-        abi_version: u16::from_le_bytes(output[0..2].try_into().unwrap()),
-        event_header_size: u16::from_le_bytes(output[2..4].try_into().unwrap()),
-        max_payload: u32::from_le_bytes(output[4..8].try_into().unwrap()),
-        max_monitored_ports: u32::from_le_bytes(output[8..12].try_into().unwrap()),
-    })
-}
-
 fn ioctl(handle: HANDLE, code: u32, input: Option<&[u8]>, output: Option<&mut [u8]>) -> Result<()> {
     let event = unsafe { CreateEventW(null(), TRUE, FALSE, null()) };
     if event.is_null() {
@@ -375,8 +331,7 @@ fn ioctl(handle: HANDLE, code: u32, input: Option<&[u8]>, output: Option<&mut [u
         let error = unsafe { GetLastError() };
         if error != ERROR_IO_PENDING {
             Err(Error::win32(ErrorKind::Native, "DeviceIoControl", error))
-        } else if unsafe { GetOverlappedResult(handle, &mut overlapped, &mut returned, TRUE) } == 0
-        {
+        } else if unsafe { GetOverlappedResult(handle, &overlapped, &mut returned, TRUE) } == 0 {
             Err(Error::last(ErrorKind::Native, "GetOverlappedResult"))
         } else {
             Ok(())
@@ -432,7 +387,7 @@ fn read_overlapped(
         if timed_out || is_cancelled {
             unsafe {
                 CancelIoEx(handle, &overlapped);
-                GetOverlappedResult(handle, &mut overlapped, &mut transferred, TRUE);
+                GetOverlappedResult(handle, &overlapped, &mut transferred, TRUE);
                 CloseHandle(event);
             }
             return Err(Error::new(
@@ -449,7 +404,7 @@ fn read_overlapped(
             ));
         }
     }
-    let success = unsafe { GetOverlappedResult(handle, &mut overlapped, &mut transferred, FALSE) };
+    let success = unsafe { GetOverlappedResult(handle, &overlapped, &mut transferred, FALSE) };
     let result = if success == 0 {
         Err(Error::last(ErrorKind::Native, "GetOverlappedResult"))
     } else if transferred == 0 {
@@ -721,7 +676,7 @@ fn install_elevated(force_reinstall: bool) -> Result<u32> {
     execute.lpVerb = verb.as_ptr();
     execute.lpFile = file.as_ptr();
     execute.lpParameters = parameters.as_ptr();
-    execute.nShow = SW_SHOWNORMAL as i32;
+    execute.nShow = SW_SHOWNORMAL;
     if unsafe { ShellExecuteExW(&mut execute) } == 0 {
         let error = unsafe { GetLastError() };
         let _ = fs::remove_dir_all(&directory);
@@ -871,7 +826,7 @@ fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
 }
 
 fn read_utf16(bytes: &[u8]) -> Result<String> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err(Error::new(ErrorKind::Protocol, "unaligned UTF-16 field"));
     }
     let words: Vec<u16> = bytes

@@ -15,8 +15,6 @@ public sealed class MonitorClient : IAsyncDisposable, IDisposable
     private readonly SemaphoreSlim _readLock = new(1, 1);
     private int _disposed;
 
-    public MonitorDriverVersion Version { get; }
-
     internal MonitorClient(int readBufferSize)
     {
         if (readBufferSize < MonitorNative.EventHeaderSize)
@@ -25,13 +23,6 @@ public sealed class MonitorClient : IAsyncDisposable, IDisposable
         _controlHandle = Open(overlapped: false);
         try
         {
-            Version = QueryVersion(_controlHandle);
-            if (Version.AbiVersion != MonitorNative.AbiVersion ||
-                Version.EventHeaderSize != MonitorNative.EventHeaderSize)
-                throw new SerialPortHelperException(
-                    SerialPortHelperErrorKind.AbiMismatch,
-                    $"com-monitor ABI {Version.AbiVersion}/{Version.EventHeaderSize} is incompatible.");
-
             var readHandle = Open(overlapped: true);
             _stream = new FileStream(
                 readHandle, FileAccess.ReadWrite, readBufferSize, isAsync: true);
@@ -125,17 +116,6 @@ public sealed class MonitorClient : IAsyncDisposable, IDisposable
             add ? MonitorNative.IoctlAddPort : MonitorNative.IoctlRemovePort,
             input,
             []);
-    }
-
-    private static MonitorDriverVersion QueryVersion(SafeFileHandle handle)
-    {
-        Span<byte> output = stackalloc byte[12];
-        NativeIo.Ioctl(handle, MonitorNative.IoctlGetVersion, [], output);
-        return new MonitorDriverVersion(
-            BinaryPrimitives.ReadUInt16LittleEndian(output),
-            BinaryPrimitives.ReadUInt16LittleEndian(output[2..]),
-            BinaryPrimitives.ReadUInt32LittleEndian(output[4..]),
-            BinaryPrimitives.ReadUInt32LittleEndian(output[8..]));
     }
 
     private static SafeFileHandle Open(bool overlapped)

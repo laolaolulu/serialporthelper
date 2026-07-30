@@ -5,9 +5,6 @@
 
 #![no_std]
 
-mod wdf_compat;
-mod wdf_context;
-
 #[cfg(not(test))]
 extern crate wdk_panic;
 
@@ -26,8 +23,7 @@ use wdk_sys::{
     call_unsafe_wdf_function_binding,
 };
 
-use crate::wdf_compat::ObjectAttributes;
-use crate::wdf_context::context_type_info;
+use com_driver_support::{ObjectAttributes, context_type_info};
 
 macro_rules! wdf_size_const {
     ($name:ident, $ty:ty) => {
@@ -48,7 +44,7 @@ pub struct PortFdoContext {
     port: u16,
     map_created: u8,
 }
-crate::wdf_context::declare_context_type!(PortFdoContext);
+com_driver_support::declare_context_type!(PortFdoContext);
 
 const GUID_DEVINTERFACE_COMPORT: wdk_sys::GUID = wdk_sys::GUID {
     Data1: 0x86e0d1e0,

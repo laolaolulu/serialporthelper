@@ -10,20 +10,6 @@ public sealed class SerialPortHelperOptions
     public bool ForceReinstall { get; init; }
 }
 
-public readonly record struct MonitorDriverVersion(
-    ushort AbiVersion,
-    ushort EventHeaderSize,
-    uint MaxPayload,
-    uint MaxMonitoredPorts);
-
-public readonly record struct VirtualDriverVersion(
-    ushort AbiVersion,
-    ushort FrameHeaderSize,
-    uint MaxPorts,
-    uint MaxFramePayload,
-    uint OutboundSlotCount,
-    uint PortRxCapacity);
-
 public readonly record struct MonitorPortStatus(
     string Name,
     bool Present,
@@ -106,7 +92,6 @@ public enum SerialPortHelperErrorKind
     InstallFailed,
     ServiceStartFailed,
     DeviceOpenFailed,
-    AbiMismatch,
     InvalidPort,
     DataChannelInUse,
     ProtocolError,

@@ -16,10 +16,11 @@ use windows_sys::Win32::{
 };
 
 const DEVICE_PATH: &str = r"\\.\com-virtual";
-const ABI_VERSION: u16 = 1;
 const FRAME_MAGIC: u32 = 0x5452_5643;
 const FRAME_HEADER_SIZE: usize = 40;
 const MAX_PORTS: usize = 256;
+const MAX_FRAME_PAYLOAD: usize = 4096;
+const OUTBOUND_SLOT_COUNT: usize = 1024;
 const DEVICE_TYPE: u32 = 0x8338;
 const FILE_READ_DATA: u32 = 1;
 const FILE_WRITE_DATA: u32 = 2;
@@ -29,23 +30,12 @@ const fn ctl_code(function: u32, access: u32) -> u32 {
     (DEVICE_TYPE << 16) | (access << 14) | (function << 2)
 }
 
-const IOCTL_GET_VERSION: u32 = ctl_code(0x800, FILE_READ_DATA);
-const IOCTL_CLAIM_DATA_CHANNEL: u32 = ctl_code(0x801, FILE_READ_DATA | FILE_WRITE_DATA);
-const IOCTL_ADD_PORT: u32 = ctl_code(0x802, FILE_WRITE_DATA);
-const IOCTL_REMOVE_PORT: u32 = ctl_code(0x803, FILE_WRITE_DATA);
-const IOCTL_QUERY_PORTS: u32 = ctl_code(0x804, FILE_READ_DATA);
+const IOCTL_CLAIM_DATA_CHANNEL: u32 = ctl_code(0x800, FILE_READ_DATA | FILE_WRITE_DATA);
+const IOCTL_ADD_PORT: u32 = ctl_code(0x801, FILE_WRITE_DATA);
+const IOCTL_REMOVE_PORT: u32 = ctl_code(0x802, FILE_WRITE_DATA);
+const IOCTL_QUERY_PORTS: u32 = ctl_code(0x803, FILE_READ_DATA);
 
 static NEXT_WRITE_ID: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VirtualDriverVersion {
-    pub abi_version: u16,
-    pub frame_header_size: u16,
-    pub max_ports: u32,
-    pub max_frame_payload: u32,
-    pub outbound_slot_count: u32,
-    pub port_rx_capacity: u32,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VirtualPortState {
@@ -108,7 +98,6 @@ pub struct VirtualMessage {
 
 pub struct VirtualPorts {
     handle: HANDLE,
-    version: VirtualDriverVersion,
     read_buffer_size: usize,
 }
 
@@ -118,30 +107,7 @@ unsafe impl Sync for VirtualPorts {}
 impl VirtualPorts {
     pub(crate) fn open(read_buffer_size: usize) -> Result<Self> {
         let handle = open_handle()?;
-        let version = match query_version(handle) {
-            Ok(value) => value,
-            Err(error) => {
-                unsafe { CloseHandle(handle) };
-                return Err(error);
-            }
-        };
-        if version.abi_version != ABI_VERSION
-            || version.frame_header_size as usize != FRAME_HEADER_SIZE
-            || version.max_ports == 0
-            || version.max_ports as usize > MAX_PORTS
-            || version.max_frame_payload == 0
-            || version.outbound_slot_count == 0
-        {
-            unsafe { CloseHandle(handle) };
-            return Err(Error::new(
-                ErrorKind::AbiMismatch,
-                format!(
-                    "com-virtual ABI {}/{} is incompatible",
-                    version.abi_version, version.frame_header_size
-                ),
-            ));
-        }
-        let minimum = align8(FRAME_HEADER_SIZE + version.max_frame_payload as usize);
+        let minimum = align8(FRAME_HEADER_SIZE + MAX_FRAME_PAYLOAD);
         if read_buffer_size < minimum {
             unsafe { CloseHandle(handle) };
             return Err(Error::new(
@@ -151,13 +117,8 @@ impl VirtualPorts {
         }
         Ok(Self {
             handle,
-            version,
             read_buffer_size,
         })
-    }
-
-    pub fn version(&self) -> VirtualDriverVersion {
-        self.version
     }
 
     pub fn create_port(&self, requested: Option<u16>) -> Result<VirtualPortInfo> {
@@ -206,13 +167,13 @@ impl VirtualPorts {
 
     pub fn open_frame_channel(&self) -> Result<FrameChannel> {
         Ok(FrameChannel {
-            core: DataChannel::open(self.version, self.read_buffer_size)?,
+            core: DataChannel::open(self.read_buffer_size)?,
         })
     }
 
     pub fn open_message_channel(&self) -> Result<MessageChannel> {
         Ok(MessageChannel {
-            core: DataChannel::open(self.version, self.read_buffer_size)?,
+            core: DataChannel::open(self.read_buffer_size)?,
         })
     }
 }
@@ -309,8 +270,7 @@ impl MessageChannel {
     ) -> Result<VirtualMessage> {
         let started = Instant::now();
         let mut frames = vec![self.core.read_frame(timeout, cancelled)?];
-        let maximum = self.core.version.max_frame_payload as usize
-            * self.core.version.outbound_slot_count as usize;
+        let maximum = MAX_FRAME_PAYLOAD * OUTBOUND_SLOT_COUNT;
         let mut payload_size = frames[0].payload.len();
         while !frames
             .last()
@@ -318,7 +278,7 @@ impl MessageChannel {
             .flags
             .contains(VirtualFrameFlags::END)
         {
-            if frames.len() >= self.core.version.outbound_slot_count as usize {
+            if frames.len() >= OUTBOUND_SLOT_COUNT {
                 return Err(protocol("virtual message exceeds driver frame capacity"));
             }
             let remaining = timeout.map(|limit| limit.saturating_sub(started.elapsed()));
@@ -329,13 +289,12 @@ impl MessageChannel {
             }
             frames.push(frame);
         }
-        reassemble(&frames, self.core.version)
+        reassemble(&frames)
     }
 }
 
 struct DataChannel {
     handle: HANDLE,
-    version: VirtualDriverVersion,
     read_buffer_size: usize,
     pending: Mutex<VecDeque<VirtualFrame>>,
     write_lock: Mutex<()>,
@@ -345,7 +304,7 @@ unsafe impl Send for DataChannel {}
 unsafe impl Sync for DataChannel {}
 
 impl DataChannel {
-    fn open(version: VirtualDriverVersion, read_buffer_size: usize) -> Result<Self> {
+    fn open(read_buffer_size: usize) -> Result<Self> {
         let handle = open_handle()?;
         if let Err(error) = ioctl(handle, IOCTL_CLAIM_DATA_CHANNEL, None, None) {
             unsafe { CloseHandle(handle) };
@@ -359,7 +318,6 @@ impl DataChannel {
         }
         Ok(Self {
             handle,
-            version,
             read_buffer_size,
             pending: Mutex::new(VecDeque::new()),
             write_lock: Mutex::new(()),
@@ -376,7 +334,7 @@ impl DataChannel {
         }
         let mut buffer = vec![0u8; self.read_buffer_size];
         let read = read_overlapped(self.handle, &mut buffer, timeout, cancelled)?;
-        let mut frames = parse_frames(&buffer[..read], self.version)?;
+        let mut frames = parse_frames(&buffer[..read])?;
         let first = frames
             .pop_front()
             .ok_or_else(|| protocol("com-virtual returned no frame"))?;
@@ -394,12 +352,7 @@ impl DataChannel {
         let port = validate_port(port)?;
         let _guard = self.write_lock.lock().unwrap();
         let write_id = NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed) + 1;
-        let records = build_records(
-            port,
-            write_id,
-            payload,
-            self.version.max_frame_payload as usize,
-        );
+        let records = build_records(port, write_id, payload, MAX_FRAME_PAYLOAD);
         let started = Instant::now();
         for record in records {
             let remaining = timeout.map(|limit| limit.saturating_sub(started.elapsed()));
@@ -441,20 +394,7 @@ fn open_handle() -> Result<HANDLE> {
     }
 }
 
-fn query_version(handle: HANDLE) -> Result<VirtualDriverVersion> {
-    let mut output = [0u8; 20];
-    ioctl(handle, IOCTL_GET_VERSION, None, Some(&mut output))?;
-    Ok(VirtualDriverVersion {
-        abi_version: u16::from_le_bytes(output[0..2].try_into().unwrap()),
-        frame_header_size: u16::from_le_bytes(output[2..4].try_into().unwrap()),
-        max_ports: u32::from_le_bytes(output[4..8].try_into().unwrap()),
-        max_frame_payload: u32::from_le_bytes(output[8..12].try_into().unwrap()),
-        outbound_slot_count: u32::from_le_bytes(output[12..16].try_into().unwrap()),
-        port_rx_capacity: u32::from_le_bytes(output[16..20].try_into().unwrap()),
-    })
-}
-
-fn parse_frames(input: &[u8], version: VirtualDriverVersion) -> Result<VecDeque<VirtualFrame>> {
+fn parse_frames(input: &[u8]) -> Result<VecDeque<VirtualFrame>> {
     let mut frames = VecDeque::new();
     let mut offset = 0usize;
     while offset < input.len() {
@@ -463,17 +403,13 @@ fn parse_frames(input: &[u8], version: VirtualDriverVersion) -> Result<VecDeque<
             return Err(protocol("short virtual frame header"));
         }
         let magic = u32::from_le_bytes(remaining[0..4].try_into().unwrap());
-        let abi = u16::from_le_bytes(remaining[4..6].try_into().unwrap());
-        let header_size = u16::from_le_bytes(remaining[6..8].try_into().unwrap()) as usize;
-        let record_size = u32::from_le_bytes(remaining[8..12].try_into().unwrap()) as usize;
-        let flags = VirtualFrameFlags(u32::from_le_bytes(remaining[12..16].try_into().unwrap()));
-        let payload_size = u32::from_le_bytes(remaining[36..40].try_into().unwrap()) as usize;
+        let record_size = u32::from_le_bytes(remaining[4..8].try_into().unwrap()) as usize;
+        let flags = VirtualFrameFlags(u32::from_le_bytes(remaining[8..12].try_into().unwrap()));
+        let payload_size = u32::from_le_bytes(remaining[12..16].try_into().unwrap()) as usize;
         if magic != FRAME_MAGIC
-            || abi != ABI_VERSION
-            || header_size != FRAME_HEADER_SIZE
-            || record_size != align8(header_size + payload_size)
+            || record_size != align8(FRAME_HEADER_SIZE + payload_size)
             || record_size > remaining.len()
-            || payload_size > version.max_frame_payload as usize
+            || payload_size > MAX_FRAME_PAYLOAD
             || remaining[34] != 1
             || flags.bits() & !0x7 != 0
         {
@@ -488,14 +424,14 @@ fn parse_frames(input: &[u8], version: VirtualDriverVersion) -> Result<VecDeque<
             write_id: u64::from_le_bytes(remaining[24..32].try_into().unwrap()),
             port,
             flags,
-            payload: remaining[header_size..header_size + payload_size].to_vec(),
+            payload: remaining[FRAME_HEADER_SIZE..FRAME_HEADER_SIZE + payload_size].to_vec(),
         });
         offset += record_size;
     }
     Ok(frames)
 }
 
-fn reassemble(frames: &[VirtualFrame], version: VirtualDriverVersion) -> Result<VirtualMessage> {
+fn reassemble(frames: &[VirtualFrame]) -> Result<VirtualMessage> {
     let first = frames
         .first()
         .ok_or_else(|| protocol("empty virtual message"))?;
@@ -504,7 +440,7 @@ fn reassemble(frames: &[VirtualFrame], version: VirtualDriverVersion) -> Result<
     {
         return Err(protocol("virtual message does not start with BEGIN"));
     }
-    let maximum = version.max_frame_payload as usize * version.outbound_slot_count as usize;
+    let maximum = MAX_FRAME_PAYLOAD * OUTBOUND_SLOT_COUNT;
     let mut payload = Vec::new();
     let mut previous = first;
     payload.extend_from_slice(&first.payload);
@@ -552,14 +488,12 @@ fn build_records(port: u16, write_id: u64, payload: &[u8], maximum: usize) -> Ve
         let record_size = align8(FRAME_HEADER_SIZE + size);
         let mut record = vec![0u8; record_size];
         record[0..4].copy_from_slice(&FRAME_MAGIC.to_le_bytes());
-        record[4..6].copy_from_slice(&ABI_VERSION.to_le_bytes());
-        record[6..8].copy_from_slice(&(FRAME_HEADER_SIZE as u16).to_le_bytes());
-        record[8..12].copy_from_slice(&(record_size as u32).to_le_bytes());
-        record[12..16].copy_from_slice(&(flags as u32).to_le_bytes());
+        record[4..8].copy_from_slice(&(record_size as u32).to_le_bytes());
+        record[8..12].copy_from_slice(&(flags as u32).to_le_bytes());
+        record[12..16].copy_from_slice(&(size as u32).to_le_bytes());
         record[24..32].copy_from_slice(&write_id.to_le_bytes());
         record[32..34].copy_from_slice(&port.to_le_bytes());
         record[34] = 2;
-        record[36..40].copy_from_slice(&(size as u32).to_le_bytes());
         record[FRAME_HEADER_SIZE..FRAME_HEADER_SIZE + size]
             .copy_from_slice(&payload[offset..offset + size]);
         records.push(record);
@@ -615,7 +549,7 @@ fn write_overlapped(
         if is_cancelled || is_timeout {
             unsafe {
                 CancelIoEx(handle, &overlapped);
-                GetOverlappedResult(handle, &mut overlapped, &mut transferred, TRUE);
+                GetOverlappedResult(handle, &overlapped, &mut transferred, TRUE);
                 CloseHandle(event);
             }
             return Err(Error::new(
@@ -632,8 +566,7 @@ fn write_overlapped(
             ));
         }
     }
-    let completed =
-        unsafe { GetOverlappedResult(handle, &mut overlapped, &mut transferred, FALSE) };
+    let completed = unsafe { GetOverlappedResult(handle, &overlapped, &mut transferred, FALSE) };
     unsafe { CloseHandle(event) };
     if completed == 0 {
         Err(Error::last(ErrorKind::Native, "GetOverlappedResult"))
@@ -677,34 +610,17 @@ fn protocol(message: impl Into<String>) -> Error {
 mod tests {
     use super::*;
 
-    fn version() -> VirtualDriverVersion {
-        VirtualDriverVersion {
-            abi_version: 1,
-            frame_header_size: 40,
-            max_ports: 256,
-            max_frame_payload: 4096,
-            outbound_slot_count: 1024,
-            port_rx_capacity: 65536,
-        }
-    }
-
     #[test]
     fn builds_empty_and_fragmented_injection_records() {
         let empty = build_records(3, 1, &[], 4096);
         assert_eq!(empty.len(), 1);
-        assert_eq!(u32::from_le_bytes(empty[0][12..16].try_into().unwrap()), 5);
+        assert_eq!(u32::from_le_bytes(empty[0][8..12].try_into().unwrap()), 5);
         let payload = vec![7u8; 9000];
         let records = build_records(4, 2, &payload, 4096);
         assert_eq!(records.len(), 3);
         assert_eq!(records[0][34], 2);
-        assert_eq!(
-            u32::from_le_bytes(records[1][12..16].try_into().unwrap()),
-            2
-        );
-        assert_eq!(
-            u32::from_le_bytes(records[2][12..16].try_into().unwrap()),
-            6
-        );
+        assert_eq!(u32::from_le_bytes(records[1][8..12].try_into().unwrap()), 2);
+        assert_eq!(u32::from_le_bytes(records[2][8..12].try_into().unwrap()), 6);
     }
 
     #[test]
@@ -716,7 +632,7 @@ mod tests {
         second[34] = 1;
         second[16..24].copy_from_slice(&11u64.to_le_bytes());
         first.extend(second);
-        let frames = parse_frames(&first, version()).unwrap();
+        let frames = parse_frames(&first).unwrap();
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].payload, b"abc");
     }
@@ -741,9 +657,9 @@ mod tests {
                 payload: vec![2],
             },
         ];
-        assert_eq!(reassemble(&frames, version()).unwrap().payload, [1, 2]);
+        assert_eq!(reassemble(&frames).unwrap().payload, [1, 2]);
         let mut invalid = frames;
         invalid[1].sequence = 9;
-        assert!(reassemble(&invalid, version()).is_err());
+        assert!(reassemble(&invalid).is_err());
     }
 }

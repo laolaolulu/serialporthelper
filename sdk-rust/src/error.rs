@@ -13,7 +13,6 @@ pub enum ErrorKind {
     InstallFailed,
     ServiceStartFailed,
     DeviceOpenFailed,
-    AbiMismatch,
     InvalidPort,
     DataChannelInUse,
     Protocol,

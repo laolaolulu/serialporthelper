@@ -16,19 +16,15 @@ internal static class EventParser
                 throw Protocol("Short monitor event header.");
 
             var magic = BinaryPrimitives.ReadUInt32LittleEndian(remaining);
-            var abi = BinaryPrimitives.ReadUInt16LittleEndian(remaining[4..]);
-            var headerSize = BinaryPrimitives.ReadUInt16LittleEndian(remaining[6..]);
-            var recordSize = BinaryPrimitives.ReadUInt32LittleEndian(remaining[8..]);
-            var payloadSize = BinaryPrimitives.ReadUInt32LittleEndian(remaining[44..]);
+            var recordSize = BinaryPrimitives.ReadUInt32LittleEndian(remaining[4..]);
+            var payloadSize = BinaryPrimitives.ReadUInt32LittleEndian(remaining[36..]);
             if (magic != MonitorNative.EventMagic ||
-                abi != MonitorNative.AbiVersion ||
-                headerSize != MonitorNative.EventHeaderSize ||
                 recordSize < MonitorNative.EventHeaderSize ||
                 recordSize > remaining.Length ||
-                payloadSize > recordSize - headerSize)
+                payloadSize > recordSize - MonitorNative.EventHeaderSize)
                 throw Protocol($"Invalid monitor event at offset {offset}.");
 
-            var direction = remaining[36] switch
+            var direction = remaining[44] switch
             {
                 1 => MonitorDirection.Transmit,
                 2 => MonitorDirection.Receive,
@@ -37,13 +33,13 @@ internal static class EventParser
             events.Add(new MonitorEvent(
                 BinaryPrimitives.ReadUInt64LittleEndian(remaining[16..]),
                 BinaryPrimitives.ReadInt64LittleEndian(remaining[24..]),
-                BinaryPrimitives.ReadUInt32LittleEndian(remaining[32..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(remaining[12..]),
                 direction,
-                BinaryPrimitives.ReadInt32LittleEndian(remaining[40..]),
-                (MonitorEventFlags)BinaryPrimitives.ReadUInt32LittleEndian(remaining[12..]),
-                BinaryPrimitives.ReadUInt32LittleEndian(remaining[48..]),
-                ReadUtf16(remaining.Slice(52, MonitorNative.PortNameChars * 2)),
-                remaining.Slice(headerSize, checked((int)payloadSize)).ToArray()));
+                BinaryPrimitives.ReadInt32LittleEndian(remaining[32..]),
+                (MonitorEventFlags)BinaryPrimitives.ReadUInt32LittleEndian(remaining[8..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(remaining[40..]),
+                ReadUtf16(remaining.Slice(48, MonitorNative.PortNameChars * 2)),
+                remaining.Slice(MonitorNative.EventHeaderSize, checked((int)payloadSize)).ToArray()));
             offset += checked((int)recordSize);
         }
         return events;

@@ -1,6 +1,6 @@
 use core::cmp::min;
 use core::mem::size_of;
-use core::ptr::{copy_nonoverlapping, null_mut};
+use core::ptr::null_mut;
 
 use com_abi::virtual_port::PORT_RX_CAPACITY;
 use wdk::{nt_success, println};
@@ -14,9 +14,8 @@ use wdk_sys::{
 };
 
 use crate::serial::*;
-use crate::wdf_compat::ObjectAttributes;
-use crate::wdf_context::context_type_info;
 use crate::{ChildContext, complete};
+use com_driver_support::{ObjectAttributes, Request, context_type_info};
 
 const RX_TAG: u32 = u32::from_be_bytes(*b"rxvC");
 const WDF_IO_QUEUE_CONFIG_SIZE: u32 = size_of::<WDF_IO_QUEUE_CONFIG>() as u32;
@@ -567,7 +566,7 @@ extern "C" fn evt_serial_ioctl(
     queue: WDFQUEUE,
     request: WDFREQUEST,
     output_size: usize,
-    input_size: usize,
+    _input_size: usize,
     code: u32,
 ) {
     unsafe {
@@ -579,33 +578,25 @@ extern "C" fn evt_serial_ioctl(
                 complete(request, STATUS_SUCCESS, 0);
             }
             IOCTL_SERIAL_SET_BAUD_RATE => {
-                set_value::<SerialBaudRate>(request, input_size, &mut (*context).settings.baud)
+                set_value::<SerialBaudRate>(request, &mut (*context).settings.baud)
             }
-            IOCTL_SERIAL_GET_BAUD_RATE => {
-                get_value(request, output_size, &(*context).settings.baud)
-            }
+            IOCTL_SERIAL_GET_BAUD_RATE => get_value(request, (*context).settings.baud),
             IOCTL_SERIAL_SET_LINE_CONTROL => {
-                set_value::<SerialLineControl>(request, input_size, &mut (*context).settings.line)
+                set_value::<SerialLineControl>(request, &mut (*context).settings.line)
             }
-            IOCTL_SERIAL_GET_LINE_CONTROL => {
-                get_value(request, output_size, &(*context).settings.line)
-            }
+            IOCTL_SERIAL_GET_LINE_CONTROL => get_value(request, (*context).settings.line),
             IOCTL_SERIAL_SET_TIMEOUTS => {
-                set_value::<SerialTimeouts>(request, input_size, &mut (*context).settings.timeouts)
+                set_value::<SerialTimeouts>(request, &mut (*context).settings.timeouts)
             }
-            IOCTL_SERIAL_GET_TIMEOUTS => {
-                get_value(request, output_size, &(*context).settings.timeouts)
-            }
+            IOCTL_SERIAL_GET_TIMEOUTS => get_value(request, (*context).settings.timeouts),
             IOCTL_SERIAL_SET_CHARS => {
-                set_value::<SerialChars>(request, input_size, &mut (*context).settings.chars)
+                set_value::<SerialChars>(request, &mut (*context).settings.chars)
             }
-            IOCTL_SERIAL_GET_CHARS => get_value(request, output_size, &(*context).settings.chars),
+            IOCTL_SERIAL_GET_CHARS => get_value(request, (*context).settings.chars),
             IOCTL_SERIAL_SET_HANDFLOW => {
-                set_value::<SerialHandflow>(request, input_size, &mut (*context).settings.handflow)
+                set_value::<SerialHandflow>(request, &mut (*context).settings.handflow)
             }
-            IOCTL_SERIAL_GET_HANDFLOW => {
-                get_value(request, output_size, &(*context).settings.handflow)
-            }
+            IOCTL_SERIAL_GET_HANDFLOW => get_value(request, (*context).settings.handflow),
             IOCTL_SERIAL_SET_WAIT_MASK => {
                 let mut mask = 0u32;
                 if copy_input(request, &mut mask) {
@@ -614,9 +605,7 @@ extern "C" fn evt_serial_ioctl(
                     complete(request, STATUS_SUCCESS, 0);
                 }
             }
-            IOCTL_SERIAL_GET_WAIT_MASK => {
-                get_value(request, output_size, &(*context).settings.wait_mask)
-            }
+            IOCTL_SERIAL_GET_WAIT_MASK => get_value(request, (*context).settings.wait_mask),
             IOCTL_SERIAL_WAIT_ON_MASK => {
                 if output_size < size_of::<u32>() {
                     complete(request, STATUS_BUFFER_TOO_SMALL, 0);
@@ -647,9 +636,7 @@ extern "C" fn evt_serial_ioctl(
                 (*context).settings.dtr_rts &= !SERIAL_RTS_STATE;
                 complete(request, STATUS_SUCCESS, 0);
             }
-            IOCTL_SERIAL_GET_DTRRTS => {
-                get_value(request, output_size, &(*context).settings.dtr_rts)
-            }
+            IOCTL_SERIAL_GET_DTRRTS => get_value(request, (*context).settings.dtr_rts),
             IOCTL_SERIAL_SET_BREAK_ON => {
                 (*context).settings.break_on = 1;
                 complete(request, STATUS_SUCCESS, 0);
@@ -660,7 +647,7 @@ extern "C" fn evt_serial_ioctl(
             }
             IOCTL_SERIAL_GET_MODEMSTATUS => {
                 let modem = SERIAL_MSR_CTS | SERIAL_MSR_DSR | SERIAL_MSR_DCD;
-                get_value(request, output_size, &modem);
+                get_value(request, modem);
             }
             IOCTL_SERIAL_GET_COMMSTATUS => {
                 let status = SerialStatus {
@@ -668,7 +655,7 @@ extern "C" fn evt_serial_ioctl(
                     amount_in_out_queue: crate::outbound::OUTBOUND.queued_for_port((*context).port),
                     ..SerialStatus::default()
                 };
-                get_value(request, output_size, &status);
+                get_value(request, status);
             }
             IOCTL_SERIAL_GET_PROPERTIES => {
                 let properties = SerialCommProp {
@@ -686,7 +673,7 @@ extern "C" fn evt_serial_ioctl(
                     current_rx_queue: PORT_RX_CAPACITY as u32,
                     ..SerialCommProp::default()
                 };
-                get_value(request, output_size, &properties);
+                get_value(request, properties);
             }
             IOCTL_SERIAL_PURGE => {
                 let mut mask = 0u32;
@@ -735,56 +722,36 @@ extern "C" fn evt_serial_ioctl(
     }
 }
 
-unsafe fn set_value<T: Copy>(request: WDFREQUEST, input_size: usize, target: &mut T) {
-    if input_size < size_of::<T>() {
-        complete(request, STATUS_BUFFER_TOO_SMALL, 0);
-        return;
-    }
-    if unsafe { copy_input(request, target) } {
-        complete(request, STATUS_SUCCESS, 0);
+unsafe fn set_value<T: Copy>(request: WDFREQUEST, target: &mut T) {
+    // SAFETY: The callback owns a live request for the duration of this call.
+    let request = unsafe { Request::from_raw(request) };
+    match request.input() {
+        Ok(value) => {
+            *target = value;
+            request.complete(Ok(0));
+        }
+        Err(status) => request.complete(Err(status)),
     }
 }
 
-unsafe fn get_value<T: Copy>(request: WDFREQUEST, output_size: usize, value: &T) {
-    if output_size < size_of::<T>() {
-        complete(request, STATUS_BUFFER_TOO_SMALL, 0);
-        return;
-    }
-    let mut output: PVOID = null_mut();
-    let status = unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfRequestRetrieveOutputBuffer,
-            request,
-            size_of::<T>(),
-            &mut output,
-            null_mut(),
-        )
-    };
-    if !nt_success(status) {
-        complete(request, status, 0);
-        return;
-    }
-    unsafe { copy_nonoverlapping(value as *const T, output.cast::<T>(), 1) };
-    complete(request, STATUS_SUCCESS, size_of::<T>());
+unsafe fn get_value<T: Copy>(request: WDFREQUEST, value: T) {
+    // SAFETY: The callback owns a live request for the duration of this call.
+    let request = unsafe { Request::from_raw(request) };
+    request.complete(request.write(value));
 }
 
 unsafe fn copy_input<T: Copy>(request: WDFREQUEST, target: &mut T) -> bool {
-    let mut input: PVOID = null_mut();
-    let status = unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfRequestRetrieveInputBuffer,
-            request,
-            size_of::<T>(),
-            &mut input,
-            null_mut(),
-        )
-    };
-    if !nt_success(status) {
-        complete(request, status, 0);
-        false
-    } else {
-        unsafe { copy_nonoverlapping(input.cast::<T>(), target, 1) };
-        true
+    // SAFETY: The callback owns a live request for the duration of this call.
+    let request = unsafe { Request::from_raw(request) };
+    match request.input() {
+        Ok(value) => {
+            *target = value;
+            true
+        }
+        Err(status) => {
+            request.complete(Err(status));
+            false
+        }
     }
 }
 
@@ -804,7 +771,7 @@ unsafe fn complete_wait_with(context: *mut ChildContext, event: u32) {
         )
     };
     if nt_success(status) {
-        unsafe { get_value(request, size_of::<u32>(), &event) };
+        unsafe { get_value(request, event) };
     }
 }
 

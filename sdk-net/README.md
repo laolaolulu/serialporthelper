@@ -466,7 +466,6 @@ catch (SerialPortHelperException ex)
 | `InstallFailed` | 自动安装脚本失败或安装后检查仍不完整。 |
 | `ServiceStartFailed` | `com-tool` 服务无法在指定时间内启动。 |
 | `DeviceOpenFailed` | 无法打开监控或虚拟串口控制设备。 |
-| `AbiMismatch` | SDK 与已安装驱动 ABI 不匹配，可尝试强制重装匹配版本。 |
 | `InvalidPort` | 端口不在 COM1 到 COM256，或名称格式不规范。 |
 | `DataChannelInUse` | 系统中已有进程或通道独占虚拟数据通道。 |
 | `Cancelled` | 异步读取或写入被取消。 |

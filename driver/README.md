@@ -17,14 +17,16 @@ Windows 10 1903+ x64 驱动：
 ```text
 .
 ├── .cargo\config.toml          # x64 MSVC 构建目标配置
-├── com-monitor                 # com-tool 的串口监控核心
-├── com-abi                     # monitor 与虚拟串口共享 ABI
-├── com-tool                    # 生成 com_tool.sys
-├── com-virtual                 # 生成 com_virtual.sys
+├── monitor                     # com-tool 的串口监控核心
+├── abi                         # monitor 与虚拟串口共享 ABI
+├── support                     # 驱动共享的 KMDF 安全封装
+├── tool                        # 生成 com_tool.sys
+├── virtual                     # 生成 com_virtual.sys
 ├── com_tool.inx                # com-tool 驱动安装模板
 ├── com_virtual.inx             # com-virtual 驱动安装模板
 ├── build.ps1                   # 检查、构建和打包入口
 ├── sign-test.ps1               # 测试签名入口
+├── wdk-tools.ps1               # 两个入口共享的 WDK 工具查找和执行检查
 ├── Cargo.toml                  # Rust workspace 配置
 ├── Cargo.lock                  # 锁定的 Rust 依赖
 ├── Makefile.toml               # cargo-make 任务
@@ -41,6 +43,10 @@ cargo make driver-check
 cargo make driver-package
 cargo make sign-test
 ```
+
+构建流程保持为四步：Cargo 编译两个驱动、复制并改名为 `.sys`、使用 StampInf/InfVerif
+处理 INF、使用 Inf2Cat 生成未签名 CAT。`driver-check` 只执行第一步，不修改安装包。
+`sign-test` 随后只负责为两个 CAT 添加测试签名，不重复构建。
 
 统一构建会生成两个 `.sys`、从根目录的两个 `.inx` 生成并验证 INF，随后生成两个
 catalog。输出目录为：`\installer`
@@ -112,7 +118,7 @@ CreateFileW
 ```
 
 本节只介绍 Win32 API 的使用方法，不定义额外的 C SDK。驱动实现的 ABI 以
-`com-abi\src\monitor.rs` 和 `com-abi\src\virtual_port.rs` 为准。
+`abi\src\monitor.rs` 和 `abi\src\virtual_port.rs` 为准。
 
 ### CreateFileW
 
@@ -201,7 +207,6 @@ monitor 支持：
 
 | IOCTL | 作用 |
 |---|---|
-| `COM_MONITOR_IOCTL_GET_VERSION` | 查询 monitor ABI 版本和容量限制。 |
 | `COM_MONITOR_IOCTL_ADD_PORT` | 将 COM1 到 COM256 加入监控名单。 |
 | `COM_MONITOR_IOCTL_REMOVE_PORT` | 从监控名单删除端口，停止产生新事件。 |
 | `COM_MONITOR_IOCTL_QUERY_PORTS` | 查询配置的端口、设备是否存在以及是否正在监控。 |
@@ -210,7 +215,6 @@ virtual 支持：
 
 | IOCTL | 作用 |
 |---|---|
-| `COM_VIRTUAL_IOCTL_GET_VERSION` | 查询 virtual ABI 版本、帧大小和容量限制。 |
 | `COM_VIRTUAL_IOCTL_CLAIM_DATA_CHANNEL` | 将当前句柄声明为系统唯一的数据控制端。 |
 | `COM_VIRTUAL_IOCTL_ADD_PORT` | 创建虚拟串口；请求端口为 0 时自动分配。 |
 | `COM_VIRTUAL_IOCTL_REMOVE_PORT` | 删除指定虚拟串口。 |
@@ -244,8 +248,7 @@ virtual 支持：
 调用方不能只根据 `BOOL` 返回值认定输出结构完整，还要确认：
 
 - 实际长度达到最小结构尺寸。
-- ABI 版本与用户态程序一致。
-- HeaderSize、RecordSize、Count 等字段没有超出缓冲区范围。
+- RecordSize、Count 等字段没有超出缓冲区范围。
 
 #### lpOverlapped
 
@@ -311,13 +314,12 @@ virtual 的 `ADD_PORT` 不只创建一个编号。它会等待功能驱动完成
 解析时必须依次检查：
 
 1. 剩余长度能否容纳事件头。
-2. Magic 和 ABI 版本是否正确。
-3. HeaderSize 是否与当前客户端匹配。
-4. RecordSize 是否位于当前读取缓冲区范围内。
-5. PayloadSize 是否没有超过当前 RecordSize。
-6. 按 RecordSize 移动到下一条记录。
+2. Magic 是否正确。
+3. RecordSize 是否位于当前读取缓冲区范围内。
+4. PayloadSize 是否没有超过当前 RecordSize。
+5. 按 RecordSize 移动到下一条记录。
 
-不能只按 `HeaderSize + PayloadSize` 移动，因为 RecordSize 还包含对齐填充。
+不能只按固定头部大小与 PayloadSize 移动，因为 RecordSize 还包含对齐填充。
 
 monitor 事件方向：
 
@@ -361,12 +363,11 @@ COM_VIRTUAL_FRAME_HEADER + payload + 8 字节对齐填充
 
 记录必须满足：
 
-- Magic 和 ABI 版本正确。
-- HeaderSize 等于当前帧头尺寸。
+- Magic 正确。
 - Direction 为 `ComVirtualControllerToCom`。
 - Port 位于 1 到 256。
 - 单帧 PayloadSize 不超过 4096 字节。
-- RecordSize 等于 `align8(HeaderSize + PayloadSize)`。
+- RecordSize 等于 `align8(固定帧头大小 + PayloadSize)`。
 - 对齐填充字节清零。
 - 大消息拆成多个帧，所有分片使用同一个 WriteId。
 
@@ -496,13 +497,12 @@ NTSTATUS 会由 Windows I/O Manager 映射为对应 Win32 错误码。
 ### 串口监控
 
 1. 使用 `CreateFileW` 打开 `\\.\com-monitor`。
-2. 使用 `DeviceIoControl(GET_VERSION)` 检查 ABI。
-3. 使用 `DeviceIoControl(ADD_PORT)` 添加要监控的 COM 口。
-4. 使用 `DeviceIoControl(QUERY_PORTS)` 查询设备存在和实际监控状态。
-5. 使用 `ReadFile` 持续读取并解析 TX/RX 事件。
-6. 使用 `DeviceIoControl(REMOVE_PORT)` 停止产生新事件。
-7. 使用 `CancelIoEx` 结束挂起读取。
-8. 使用 `CloseHandle` 释放控制句柄和事件句柄。
+2. 使用 `DeviceIoControl(ADD_PORT)` 添加要监控的 COM 口。
+3. 使用 `DeviceIoControl(QUERY_PORTS)` 查询设备存在和实际监控状态。
+4. 使用 `ReadFile` 持续读取并解析 TX/RX 事件。
+5. 使用 `DeviceIoControl(REMOVE_PORT)` 停止产生新事件。
+6. 使用 `CancelIoEx` 结束挂起读取。
+7. 使用 `CloseHandle` 释放控制句柄和事件句柄。
 
 添加当前不存在的 COM 口也是合法的。设备以后出现并被 PnP 枚举后会自动开始采集。
 监控名单只在本次驱动加载期间有效，系统重启后需要重新配置。
@@ -510,23 +510,21 @@ NTSTATUS 会由 Windows I/O Manager 映射为对应 Win32 错误码。
 ### 虚拟串口控制
 
 1. 使用 `CreateFileW` 打开 `\\.\com-virtual` 管理句柄。
-2. 使用 `DeviceIoControl(GET_VERSION)` 检查 ABI。
-3. 使用 `DeviceIoControl(ADD_PORT)` 创建虚拟串口。
-4. 打开第二个 `\\.\com-virtual` 句柄。
-5. 使用 `DeviceIoControl(CLAIM_DATA_CHANNEL)` 声明数据通道。
-6. 对数据句柄使用 `ReadFile`，读取普通串口程序写入虚拟 COM 的数据。
-7. 对数据句柄使用 `WriteFile`，向虚拟 COM 的 RX 队列注入数据。
-8. 停止数据线程，取消挂起 I/O 并关闭数据句柄。
-9. 使用管理句柄调用 `DeviceIoControl(REMOVE_PORT)` 删除虚拟串口。
-10. 关闭管理句柄。
+2. 使用 `DeviceIoControl(ADD_PORT)` 创建虚拟串口。
+3. 打开第二个 `\\.\com-virtual` 句柄。
+4. 使用 `DeviceIoControl(CLAIM_DATA_CHANNEL)` 声明数据通道。
+5. 对数据句柄使用 `ReadFile`，读取普通串口程序写入虚拟 COM 的数据。
+6. 对数据句柄使用 `WriteFile`，向虚拟 COM 的 RX 队列注入数据。
+7. 停止数据线程，取消挂起 I/O 并关闭数据句柄。
+8. 使用管理句柄调用 `DeviceIoControl(REMOVE_PORT)` 删除虚拟串口。
+9. 关闭管理句柄。
 
 管理 IOCTL 可以由多个句柄调用，但数据通道在整个系统中只能有一个所有者。
 
 ## 虚拟串口接口补充
 
-虚拟串口公共 ABI 源码位于 `com-abi\src\virtual_port.rs`，包含：
+虚拟串口公共 ABI 源码位于 `abi\src\virtual_port.rs`，包含：
 
-- `GET_VERSION`
 - `CLAIM_DATA_CHANNEL`
 - `ADD_PORT`（`RequestedPort=0` 为自动分配）
 - `REMOVE_PORT`

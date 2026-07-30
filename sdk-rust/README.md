@@ -58,7 +58,7 @@ println!("是否需要重启：{}", session.restart_required());
 |---|---:|---|
 | `initialization_timeout` | 30 秒 | 等待系统级初始化锁。 |
 | `service_start_timeout` | 15 秒 | 等待 `com-tool` 服务启动。 |
-| `monitor_read_buffer_size` | 64 KiB | 监控事件读取缓冲区，至少 120 字节。 |
+| `monitor_read_buffer_size` | 64 KiB | 监控事件读取缓冲区，至少 112 字节。 |
 | `virtual_read_buffer_size` | 64 KiB | 虚拟数据缓冲区，必须能容纳一个最大帧。 |
 | `auto_install` | `true` | 驱动不完整时是否自动安装。 |
 | `force_reinstall` | `false` | 是否强制重装完整驱动套件。 |
@@ -436,7 +436,7 @@ match Session::initialize(Options::default()) {
 }
 ```
 
-常见 `ErrorKind` 包括 `NotInstalled`、`ElevationCancelled`、`TestSigningRequired`、`InstallFailed`、`ServiceStartFailed`、`DeviceOpenFailed`、`AbiMismatch`、`InvalidPort`、`DataChannelInUse`、`Protocol`、`Cancelled`、`Timeout` 和 `Native`。
+常见 `ErrorKind` 包括 `NotInstalled`、`ElevationCancelled`、`TestSigningRequired`、`InstallFailed`、`ServiceStartFailed`、`DeviceOpenFailed`、`InvalidPort`、`DataChannelInUse`、`Protocol`、`Cancelled`、`Timeout` 和 `Native`。
 
 ## 7. 并发、资源和数据说明
 

@@ -1,18 +1,12 @@
 //! Layout-compatible subset of ntddser.h used by System.IO.Ports.
 
-use com_abi::virtual_port::ctl_code;
+use com_abi::ctl_code;
 
 pub const FILE_DEVICE_SERIAL_PORT: u32 = 0x001b;
-const METHOD_BUFFERED: u32 = 0;
 const FILE_ANY_ACCESS: u32 = 0;
 
 const fn serial_ioctl(function: u32) -> u32 {
-    ctl_code(
-        FILE_DEVICE_SERIAL_PORT,
-        function,
-        METHOD_BUFFERED,
-        FILE_ANY_ACCESS,
-    )
+    ctl_code(FILE_DEVICE_SERIAL_PORT, function, FILE_ANY_ACCESS)
 }
 
 pub const IOCTL_SERIAL_SET_BAUD_RATE: u32 = serial_ioctl(1);

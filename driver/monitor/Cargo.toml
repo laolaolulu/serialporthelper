@@ -1,25 +1,19 @@
 [package]
-name = "com-virtual"
+name = "com-monitor-core"
 version.workspace = true
 edition.workspace = true
+description = "KMDF Ports-class upper-filter core linked into com-tool"
 authors.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "KMDF Ports-class presentation driver for com-tool"
-
-[package.metadata.wdk.driver-model]
-driver-type = "KMDF"
-kmdf-version-major = 1
-target-kmdf-version-minor = 25
 
 [lib]
-crate-type = ["cdylib"]
-
-[build-dependencies]
-wdk-build.workspace = true
+crate-type = ["rlib"]
+test = false
 
 [dependencies]
 com-abi.workspace = true
+com-driver-support.workspace = true
 paste.workspace = true
 wdk.workspace = true
 wdk-panic.workspace = true

@@ -1,174 +1,173 @@
-//! Virtual-port ABI shared by the bus, port driver, and Win32 clients.
+//! 虚拟串口总线、端口功能驱动与用户态 SDK 共享的 ABI。
 
-pub const ABI_VERSION: u16 = 1;
+use crate::{FILE_ANY_ACCESS, FILE_READ_DATA, FILE_WRITE_DATA, PortNumber, align8, ctl_code};
+
+/// 虚拟串口数据帧的固定魔数。
 pub const FRAME_MAGIC: u32 = u32::from_le_bytes(*b"CVRT");
+/// 系统支持的最大虚拟串口数量。
 pub const MAX_PORTS: usize = 256;
+/// 单个数据帧允许携带的最大 payload。
 pub const MAX_FRAME_PAYLOAD: usize = 4096;
+/// 控制器方向全局发送环的槽位数量。
 pub const OUTBOUND_SLOT_COUNT: usize = 1024;
+/// 每个虚拟串口接收环的字节容量。
 pub const PORT_RX_CAPACITY: usize = 64 * 1024;
+/// UTF-16 COM 端口名称缓冲区容量。
 pub const PORT_NAME_CHARS: usize = 16;
 
+/// 虚拟串口控制设备的私有设备类型。
 pub const FILE_DEVICE_COM_VIRTUAL: u32 = 0x8338;
-pub const METHOD_BUFFERED: u32 = 0;
-pub const FILE_ANY_ACCESS: u32 = 0;
-pub const FILE_READ_DATA: u32 = 0x0001;
-pub const FILE_WRITE_DATA: u32 = 0x0002;
-
-pub const fn ctl_code(device_type: u32, function: u32, method: u32, access: u32) -> u32 {
-    (device_type << 16) | (access << 14) | (function << 2) | method
-}
-
-pub const IOCTL_GET_VERSION: u32 = ctl_code(
-    FILE_DEVICE_COM_VIRTUAL,
-    0x800,
-    METHOD_BUFFERED,
-    FILE_READ_DATA,
-);
+/// 声明当前句柄为唯一的数据通道。
 pub const IOCTL_CLAIM_DATA_CHANNEL: u32 = ctl_code(
     FILE_DEVICE_COM_VIRTUAL,
-    0x801,
-    METHOD_BUFFERED,
+    0x800,
     FILE_READ_DATA | FILE_WRITE_DATA,
 );
-pub const IOCTL_ADD_PORT: u32 = ctl_code(
-    FILE_DEVICE_COM_VIRTUAL,
-    0x802,
-    METHOD_BUFFERED,
-    FILE_WRITE_DATA,
-);
-pub const IOCTL_REMOVE_PORT: u32 = ctl_code(
-    FILE_DEVICE_COM_VIRTUAL,
-    0x803,
-    METHOD_BUFFERED,
-    FILE_WRITE_DATA,
-);
-pub const IOCTL_QUERY_PORTS: u32 = ctl_code(
-    FILE_DEVICE_COM_VIRTUAL,
-    0x804,
-    METHOD_BUFFERED,
-    FILE_READ_DATA,
-);
+/// 创建一个虚拟串口。
+pub const IOCTL_ADD_PORT: u32 = ctl_code(FILE_DEVICE_COM_VIRTUAL, 0x801, FILE_WRITE_DATA);
+/// 删除一个虚拟串口。
+pub const IOCTL_REMOVE_PORT: u32 = ctl_code(FILE_DEVICE_COM_VIRTUAL, 0x802, FILE_WRITE_DATA);
+/// 查询全部虚拟串口状态。
+pub const IOCTL_QUERY_PORTS: u32 = ctl_code(FILE_DEVICE_COM_VIRTUAL, 0x803, FILE_READ_DATA);
 
-pub const IOCTL_INTERNAL_PORT_READY: u32 = ctl_code(
-    FILE_DEVICE_COM_VIRTUAL,
-    0x900,
-    METHOD_BUFFERED,
-    FILE_ANY_ACCESS,
-);
-pub const IOCTL_INTERNAL_PORT_OPEN: u32 = ctl_code(
-    FILE_DEVICE_COM_VIRTUAL,
-    0x901,
-    METHOD_BUFFERED,
-    FILE_ANY_ACCESS,
-);
-pub const IOCTL_INTERNAL_PORT_CLOSE: u32 = ctl_code(
-    FILE_DEVICE_COM_VIRTUAL,
-    0x902,
-    METHOD_BUFFERED,
-    FILE_ANY_ACCESS,
-);
+/// 功能驱动通知总线端口已经就绪。
+pub const IOCTL_INTERNAL_PORT_READY: u32 =
+    ctl_code(FILE_DEVICE_COM_VIRTUAL, 0x900, FILE_ANY_ACCESS);
+/// 功能驱动通知总线端口已被打开。
+pub const IOCTL_INTERNAL_PORT_OPEN: u32 = ctl_code(FILE_DEVICE_COM_VIRTUAL, 0x901, FILE_ANY_ACCESS);
+/// 功能驱动通知总线端口已被关闭。
+pub const IOCTL_INTERNAL_PORT_CLOSE: u32 =
+    ctl_code(FILE_DEVICE_COM_VIRTUAL, 0x902, FILE_ANY_ACCESS);
 
+/// 当前帧是一条串口写入的第一帧。
 pub const FRAME_FLAG_BEGIN: u32 = 0x0000_0001;
+/// 当前帧延续前一帧的数据。
 pub const FRAME_FLAG_CONTINUE: u32 = 0x0000_0002;
+/// 当前帧是一条串口写入的最后一帧。
 pub const FRAME_FLAG_END: u32 = 0x0000_0004;
 
+/// 虚拟串口帧的数据方向。
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Direction {
+    /// 普通串口程序写入 COM，控制器读取数据帧。
     ComToController = 1,
+    /// 控制器写入数据帧，普通串口程序从 COM 读取数据。
     ControllerToCom = 2,
 }
 
+/// 虚拟串口从创建到删除的生命周期状态。
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PortState {
+    /// 端口编号尚未占用。
     Empty = 0,
+    /// PDO 已提交，正在等待功能驱动初始化。
     Creating = 1,
+    /// 功能驱动初始化完成，可以收发数据。
     Ready = 2,
+    /// 设备正在从 PnP 树中移除。
     Removing = 3,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Version {
-    pub abi_version: u16,
-    pub frame_header_size: u16,
-    pub max_ports: u32,
-    pub max_frame_payload: u32,
-    pub outbound_slot_count: u32,
-    pub port_rx_capacity: u32,
-}
-
+/// ADD_PORT IOCTL 的输入。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AddPortRequest {
-    /// 0 requests automatic assignment; otherwise 1 through 256.
+    /// 为零时自动分配，否则必须位于 1 到 256。
     pub requested_port: u16,
+    /// 显式清零的结构对齐字段。
     pub reserved: u16,
 }
 
+/// ADD_PORT IOCTL 的输出。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AddPortResult {
+    /// 驱动最终分配的端口编号。
     pub assigned_port: u16,
+    /// 返回时的 [`PortState`] 数值。
     pub state: u8,
+    /// 显式清零的结构对齐字段。
     pub reserved: u8,
+    /// 用于区分同一端口编号不同创建周期的实例编号。
     pub instance_id: u64,
 }
 
+/// REMOVE_PORT IOCTL 的输入。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct RemovePortRequest {
+    /// 要删除的端口编号。
     pub port: u16,
+    /// 显式清零的结构对齐字段。
     pub reserved: u16,
 }
 
+/// QUERY_PORTS 返回的一条端口状态。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PortStatus {
+    /// COM 端口编号。
     pub port: u16,
+    /// 当前 [`PortState`] 数值。
     pub state: u8,
+    /// 是否存在普通串口程序打开该端口。
     pub is_open: u8,
+    /// 等待普通串口程序读取的字节数。
     pub rx_queued: u32,
+    /// 等待控制器读取的字节数。
     pub tx_queued: u32,
+    /// 当前端口创建周期的实例编号。
     pub instance_id: u64,
 }
 
+/// QUERY_PORTS 返回的固定容量端口列表。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PortList {
+    /// `ports` 中有效记录的数量。
     pub count: u32,
+    /// 显式清零的结构对齐字段。
     pub reserved: u32,
+    /// 按端口编号排列的状态记录。
     pub ports: [PortStatus; MAX_PORTS],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FrameHeader {
+    /// 固定为 [`FRAME_MAGIC`]。
     pub magic: u32,
-    pub abi_version: u16,
-    pub header_size: u16,
+    /// 包含头部、payload 和对齐填充的总字节数。
     pub record_size: u32,
+    /// `FRAME_FLAG_*` 位集合。
     pub flags: u32,
-    pub sequence: u64,
-    pub write_id: u64,
-    pub port: u16,
-    pub direction: u8,
-    pub reserved0: u8,
+    /// 当前帧携带的 payload 字节数。
     pub payload_size: u32,
+    /// 全局单调递增帧序号。
+    pub sequence: u64,
+    /// 将多帧写入关联到同一次串口写操作的编号。
+    pub write_id: u64,
+    /// 目标 COM 端口编号。
+    pub port: u16,
+    /// [`Direction`] 的数值。
+    pub direction: u8,
+    /// 显式清零，避免复制结构体时泄漏对齐填充。
+    pub reserved: [u8; 5],
 }
 
 impl FrameHeader {
+    /// 返回当前固定帧头的字节数。
     pub const fn size() -> u16 {
         core::mem::size_of::<Self>() as u16
     }
 
+    /// 校验用户态注入记录的方向、端口、长度和对齐关系。
     pub fn validate_for_injection(&self, supplied_size: usize) -> bool {
         self.magic == FRAME_MAGIC
-            && self.abi_version == ABI_VERSION
-            && self.header_size as usize == core::mem::size_of::<Self>()
             && self.direction == Direction::ControllerToCom as u8
-            && (1..=MAX_PORTS as u16).contains(&self.port)
+            && PortNumber::new(self.port).is_some()
             && self.payload_size as usize <= MAX_FRAME_PAYLOAD
             && self.record_size as usize
                 == align8(Self::size() as usize + self.payload_size as usize)
@@ -176,68 +175,30 @@ impl FrameHeader {
     }
 }
 
+/// 功能驱动通知总线端口就绪时使用的内部结构。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct InternalPortReady {
+    /// 必须与总线当前记录一致的实例编号。
     pub instance_id: u64,
+    /// 功能驱动实际注册的 COM 端口编号。
     pub assigned_port: u16,
+    /// 显式清零的结构对齐字段。
     pub reserved: [u16; 3],
 }
 
-pub const fn align8(value: usize) -> usize {
-    (value + 7) & !7
-}
-
+/// 从 UTF-16 `COMn` 名称解析端口编号。
 pub fn parse_port_number(name: &[u16]) -> Option<u16> {
-    let len = name.iter().position(|ch| *ch == 0).unwrap_or(name.len());
-    if !(4..=6).contains(&len) {
-        return None;
-    }
-    let upper = |value: u16| {
-        if (b'a' as u16..=b'z' as u16).contains(&value) {
-            value - 32
-        } else {
-            value
-        }
-    };
-    if upper(name[0]) != b'C' as u16
-        || upper(name[1]) != b'O' as u16
-        || upper(name[2]) != b'M' as u16
-    {
-        return None;
-    }
-    let mut port = 0u16;
-    for &ch in &name[3..len] {
-        if !(b'0' as u16..=b'9' as u16).contains(&ch) {
-            return None;
-        }
-        port = port.checked_mul(10)?.checked_add(ch - b'0' as u16)?;
-    }
-    (1..=MAX_PORTS as u16).contains(&port).then_some(port)
+    PortNumber::parse_utf16(name).map(PortNumber::get)
 }
 
+/// 将端口编号格式化为虚拟串口 ABI 所需的 UTF-16 名称。
 pub fn format_port_number(port: u16) -> [u16; PORT_NAME_CHARS] {
-    let mut output = [0u16; PORT_NAME_CHARS];
-    output[0] = b'C' as u16;
-    output[1] = b'O' as u16;
-    output[2] = b'M' as u16;
-    let hundreds = port / 100;
-    let tens = (port / 10) % 10;
-    let ones = port % 10;
-    let mut cursor = 3;
-    if hundreds != 0 {
-        output[cursor] = b'0' as u16 + hundreds;
-        cursor += 1;
-    }
-    if hundreds != 0 || tens != 0 {
-        output[cursor] = b'0' as u16 + tens;
-        cursor += 1;
-    }
-    output[cursor] = b'0' as u16 + ones;
-    output
+    PortNumber::new(port)
+        .expect("driver produced an invalid COM port number")
+        .write_name()
 }
 
-const _: () = assert!(core::mem::size_of::<Version>() == 20);
 const _: () = assert!(core::mem::size_of::<AddPortRequest>() == 4);
 const _: () = assert!(core::mem::size_of::<AddPortResult>() == 16);
 const _: () = assert!(core::mem::size_of::<PortStatus>() == 24);
@@ -263,6 +224,18 @@ mod tests {
     fn alignment_is_stable() {
         assert_eq!(align8(40), 40);
         assert_eq!(align8(41), 48);
+    }
+
+    /// 固定字段偏移必须与两个用户态 SDK 的解析逻辑完全一致。
+    #[test]
+    fn frame_header_layout_is_stable() {
+        assert_eq!(core::mem::size_of::<FrameHeader>(), 40);
+        assert_eq!(core::mem::offset_of!(FrameHeader, record_size), 4);
+        assert_eq!(core::mem::offset_of!(FrameHeader, flags), 8);
+        assert_eq!(core::mem::offset_of!(FrameHeader, payload_size), 12);
+        assert_eq!(core::mem::offset_of!(FrameHeader, sequence), 16);
+        assert_eq!(core::mem::offset_of!(FrameHeader, port), 32);
+        assert_eq!(core::mem::offset_of!(FrameHeader, reserved), 35);
     }
 
     #[test]
@@ -308,16 +281,14 @@ mod tests {
     fn validates_injection_record_exactly() {
         let header = FrameHeader {
             magic: FRAME_MAGIC,
-            abi_version: ABI_VERSION,
-            header_size: FrameHeader::size(),
             record_size: align8(FrameHeader::size() as usize + 3) as u32,
             flags: FRAME_FLAG_BEGIN | FRAME_FLAG_END,
+            payload_size: 3,
             sequence: 0,
             write_id: 42,
             port: 7,
             direction: Direction::ControllerToCom as u8,
-            reserved0: 0,
-            payload_size: 3,
+            reserved: [0; 5],
         };
         assert!(header.validate_for_injection(48));
         assert!(!header.validate_for_injection(43));

@@ -26,36 +26,34 @@ internal static class NativeConstants
 
 internal static class MonitorNative
 {
-    internal const ushort AbiVersion = 1;
     internal const uint EventMagic = 0x4E4F4D43;
-    internal const int EventHeaderSize = 120;
+    internal const int EventHeaderSize = 112;
     internal const int PortNameChars = 32;
     internal const int MaxPorts = 256;
     private const uint DeviceType = 0x8337;
     private static uint CtlCode(uint function, uint access) =>
         (DeviceType << 16) | (access << 14) | (function << 2);
 
-    internal static readonly uint IoctlGetVersion = CtlCode(0x800, 1);
-    internal static readonly uint IoctlAddPort = CtlCode(0x801, 2);
-    internal static readonly uint IoctlRemovePort = CtlCode(0x802, 2);
-    internal static readonly uint IoctlQueryPorts = CtlCode(0x803, 1);
+    internal static readonly uint IoctlAddPort = CtlCode(0x800, 2);
+    internal static readonly uint IoctlRemovePort = CtlCode(0x801, 2);
+    internal static readonly uint IoctlQueryPorts = CtlCode(0x802, 1);
 }
 
 internal static class VirtualNative
 {
-    internal const ushort AbiVersion = 1;
     internal const uint FrameMagic = 0x54525643;
     internal const int FrameHeaderSize = 40;
     internal const int MaxPorts = 256;
+    internal const int MaxFramePayload = 4096;
+    internal const int OutboundSlotCount = 1024;
     private const uint DeviceType = 0x8338;
     private static uint CtlCode(uint function, uint access) =>
         (DeviceType << 16) | (access << 14) | (function << 2);
 
-    internal static readonly uint IoctlGetVersion = CtlCode(0x800, 1);
-    internal static readonly uint IoctlClaimDataChannel = CtlCode(0x801, 3);
-    internal static readonly uint IoctlAddPort = CtlCode(0x802, 2);
-    internal static readonly uint IoctlRemovePort = CtlCode(0x803, 2);
-    internal static readonly uint IoctlQueryPorts = CtlCode(0x804, 1);
+    internal static readonly uint IoctlClaimDataChannel = CtlCode(0x800, 3);
+    internal static readonly uint IoctlAddPort = CtlCode(0x801, 2);
+    internal static readonly uint IoctlRemovePort = CtlCode(0x802, 2);
+    internal static readonly uint IoctlQueryPorts = CtlCode(0x803, 1);
 
     internal static int Align8(int value) => (value + 7) & ~7;
 }

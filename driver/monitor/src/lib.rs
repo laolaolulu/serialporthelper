@@ -9,8 +9,6 @@ mod control;
 mod device;
 mod io;
 mod ring;
-mod wdf_compat;
-mod wdf_context;
 
 use core::sync::atomic::AtomicU16;
 
@@ -35,17 +33,17 @@ pub(crate) use wdf_size_const;
 pub struct FilterDeviceContext {
     pub port_index: AtomicU16,
 }
-crate::wdf_context::declare_context_type!(FilterDeviceContext);
+com_driver_support::declare_context_type!(FilterDeviceContext);
 
 pub struct RequestContext {
     pub process_id: u32,
 }
-crate::wdf_context::declare_context_type!(RequestContext);
+com_driver_support::declare_context_type!(RequestContext);
 
 pub struct ClientContext {
     pub cursor: u64,
 }
-crate::wdf_context::declare_context_type_with_name!(ClientContext, get_client_context);
+com_driver_support::declare_context_type_with_name!(ClientContext, get_client_context);
 
 /// Initializes the monitor subsystem after the containing driver created its
 /// WDFDRIVER.

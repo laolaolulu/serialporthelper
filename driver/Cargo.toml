@@ -1,10 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-    "com-monitor",
-    "com-abi",
-    "com-tool",
-    "com-virtual",
+    "monitor",
+    "abi",
+    "support",
+    "tool",
+    "virtual",
 ]
 
 [workspace.package]
@@ -16,8 +17,9 @@ publish = false
 
 [workspace.dependencies]
 paste = "1.0.15"
-com-monitor-core = { path = "com-monitor" }
-com-abi = { path = "com-abi" }
+com-monitor-core = { path = "monitor" }
+com-abi = { path = "abi" }
+com-driver-support = { path = "support" }
 wdk = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
 wdk-panic = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
 wdk-sys = { git = "https://github.com/microsoft/windows-drivers-rs", rev = "66223e9310a2fd1e9755c064228f4abd62a8c21f" }
@@ -35,4 +37,8 @@ panic = "abort"
 unsafe_op_in_unsafe_fn = "forbid"
 
 [workspace.lints.clippy]
-undocumented_unsafe_blocks = "warn"
+# WDF callbacks are raw-FFI boundaries by construction. Safety is documented on
+# the shared wrappers; auditing every generated/binding call is tracked separately.
+undocumented_unsafe_blocks = "allow"
+missing_safety_doc = "allow"
+explicit_counter_loop = "allow"

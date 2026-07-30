@@ -11,26 +11,13 @@ public sealed class VirtualPortsClient : IDisposable
     private readonly int _readBufferSize;
     private int _disposed;
 
-    public VirtualDriverVersion Version { get; }
-
     internal VirtualPortsClient(int readBufferSize)
     {
         _controlHandle = Open(overlapped: false);
         try
         {
-            Version = QueryVersion(_controlHandle);
-            if (Version.AbiVersion != VirtualNative.AbiVersion ||
-                Version.FrameHeaderSize != VirtualNative.FrameHeaderSize ||
-                Version.MaxPorts == 0 ||
-                Version.MaxPorts > VirtualNative.MaxPorts ||
-                Version.MaxFramePayload == 0 ||
-                Version.OutboundSlotCount == 0)
-                throw new SerialPortHelperException(
-                    SerialPortHelperErrorKind.AbiMismatch,
-                    $"com-virtual ABI {Version.AbiVersion}/{Version.FrameHeaderSize} is incompatible.");
             var minimum = VirtualNative.Align8(
-                checked((int)Version.FrameHeaderSize +
-                    (int)Version.MaxFramePayload));
+                VirtualNative.FrameHeaderSize + VirtualNative.MaxFramePayload);
             if (readBufferSize < minimum)
                 throw new ArgumentOutOfRangeException(
                     nameof(readBufferSize),
@@ -146,13 +133,13 @@ public sealed class VirtualPortsClient : IDisposable
     public VirtualFrameChannel OpenFrameChannel()
     {
         ThrowIfDisposed();
-        return new VirtualFrameChannel(Version, _readBufferSize);
+        return new VirtualFrameChannel(_readBufferSize);
     }
 
     public VirtualMessageChannel OpenMessageChannel()
     {
         ThrowIfDisposed();
-        return new VirtualMessageChannel(Version, _readBufferSize);
+        return new VirtualMessageChannel(_readBufferSize);
     }
 
     internal static SafeFileHandle Open(bool overlapped)
@@ -173,19 +160,6 @@ public sealed class VirtualPortsClient : IDisposable
             SerialPortHelperErrorKind.DeviceOpenFailed,
             $"Could not open {DevicePath}.",
             error);
-    }
-
-    private static VirtualDriverVersion QueryVersion(SafeFileHandle handle)
-    {
-        Span<byte> output = stackalloc byte[20];
-        NativeIo.Ioctl(handle, VirtualNative.IoctlGetVersion, [], output);
-        return new VirtualDriverVersion(
-            BinaryPrimitives.ReadUInt16LittleEndian(output),
-            BinaryPrimitives.ReadUInt16LittleEndian(output[2..]),
-            BinaryPrimitives.ReadUInt32LittleEndian(output[4..]),
-            BinaryPrimitives.ReadUInt32LittleEndian(output[8..]),
-            BinaryPrimitives.ReadUInt32LittleEndian(output[12..]),
-            BinaryPrimitives.ReadUInt32LittleEndian(output[16..]));
     }
 
     private static VirtualPortState ParseState(byte value) =>
@@ -217,11 +191,8 @@ public abstract class VirtualDataChannel : IAsyncDisposable, IDisposable
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private int _disposed;
 
-    protected VirtualDataChannel(
-        VirtualDriverVersion version,
-        int readBufferSize)
+    protected VirtualDataChannel(int readBufferSize)
     {
-        Version = version;
         _readBufferSize = readBufferSize;
         _handle = VirtualPortsClient.Open(overlapped: true);
         try
@@ -245,8 +216,6 @@ public abstract class VirtualDataChannel : IAsyncDisposable, IDisposable
         }
     }
 
-    public VirtualDriverVersion Version { get; }
-
     public async ValueTask WriteAsync(
         ushort port,
         ReadOnlyMemory<byte> payload,
@@ -262,7 +231,7 @@ public abstract class VirtualDataChannel : IAsyncDisposable, IDisposable
                          port,
                          writeId,
                          payload.Span,
-                         checked((int)Version.MaxFramePayload)))
+                         VirtualNative.MaxFramePayload))
             {
                 await _stream.WriteAsync(record, cancellationToken)
                     .ConfigureAwait(false);
@@ -296,8 +265,7 @@ public abstract class VirtualDataChannel : IAsyncDisposable, IDisposable
                 .ConfigureAwait(false);
             if (read == 0)
                 throw Protocol("com-virtual returned an empty frame stream.");
-            foreach (var frame in VirtualFrameParser.Parse(
-                         buffer.AsSpan(0, read), Version))
+            foreach (var frame in VirtualFrameParser.Parse(buffer.AsSpan(0, read)))
                 _pendingFrames.Enqueue(frame);
             if (!_pendingFrames.TryDequeue(out var first))
                 throw Protocol("No virtual frame was decoded.");
@@ -345,10 +313,7 @@ public abstract class VirtualDataChannel : IAsyncDisposable, IDisposable
 
 public sealed class VirtualFrameChannel : VirtualDataChannel
 {
-    internal VirtualFrameChannel(
-        VirtualDriverVersion version,
-        int readBufferSize)
-        : base(version, readBufferSize) { }
+    internal VirtualFrameChannel(int readBufferSize) : base(readBufferSize) { }
 
     public ValueTask<VirtualFrame> ReadFrameAsync(
         CancellationToken cancellationToken = default) =>
@@ -357,10 +322,7 @@ public sealed class VirtualFrameChannel : VirtualDataChannel
 
 public sealed class VirtualMessageChannel : VirtualDataChannel
 {
-    internal VirtualMessageChannel(
-        VirtualDriverVersion version,
-        int readBufferSize)
-        : base(version, readBufferSize) { }
+    internal VirtualMessageChannel(int readBufferSize) : base(readBufferSize) { }
 
     public async ValueTask<VirtualMessage> ReadMessageAsync(
         CancellationToken cancellationToken = default)
@@ -373,12 +335,12 @@ public sealed class VirtualMessageChannel : VirtualDataChannel
 
         var frames = new List<VirtualFrame> { first };
         var maximum = checked(
-            (long)Version.MaxFramePayload * Version.OutboundSlotCount);
+            (long)VirtualNative.MaxFramePayload * VirtualNative.OutboundSlotCount);
         long payloadSize = first.Payload.Length;
         var last = first;
         while (!last.Flags.HasFlag(VirtualFrameFlags.End))
         {
-            if ((uint)frames.Count >= Version.OutboundSlotCount)
+            if (frames.Count >= VirtualNative.OutboundSlotCount)
                 throw Protocol("Virtual message exceeds the driver frame capacity.");
             var next = await ReadNextFrameAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -394,15 +356,13 @@ public sealed class VirtualMessageChannel : VirtualDataChannel
             frames.Add(next);
             last = next;
         }
-        return VirtualProtocol.Reassemble(frames, Version);
+        return VirtualProtocol.Reassemble(frames);
     }
 }
 
 internal static class VirtualFrameParser
 {
-    internal static List<VirtualFrame> Parse(
-        ReadOnlySpan<byte> input,
-        VirtualDriverVersion version)
+    internal static List<VirtualFrame> Parse(ReadOnlySpan<byte> input)
     {
         var result = new List<VirtualFrame>();
         var offset = 0;
@@ -412,20 +372,17 @@ internal static class VirtualFrameParser
             if (remaining.Length < VirtualNative.FrameHeaderSize)
                 throw Protocol("Short virtual frame header.");
             var magic = BinaryPrimitives.ReadUInt32LittleEndian(remaining);
-            var abi = BinaryPrimitives.ReadUInt16LittleEndian(remaining[4..]);
-            var headerSize = BinaryPrimitives.ReadUInt16LittleEndian(remaining[6..]);
             var recordSize =
-                checked((int)BinaryPrimitives.ReadUInt32LittleEndian(remaining[8..]));
+                checked((int)BinaryPrimitives.ReadUInt32LittleEndian(remaining[4..]));
             var flags =
-                (VirtualFrameFlags)BinaryPrimitives.ReadUInt32LittleEndian(remaining[12..]);
+                (VirtualFrameFlags)BinaryPrimitives.ReadUInt32LittleEndian(remaining[8..]);
             var payloadSize =
-                checked((int)BinaryPrimitives.ReadUInt32LittleEndian(remaining[36..]));
+                checked((int)BinaryPrimitives.ReadUInt32LittleEndian(remaining[12..]));
             if (magic != VirtualNative.FrameMagic ||
-                abi != VirtualNative.AbiVersion ||
-                headerSize != VirtualNative.FrameHeaderSize ||
-                recordSize != VirtualNative.Align8(headerSize + payloadSize) ||
+                recordSize != VirtualNative.Align8(
+                    VirtualNative.FrameHeaderSize + payloadSize) ||
                 recordSize > remaining.Length ||
-                payloadSize > version.MaxFramePayload ||
+                payloadSize > VirtualNative.MaxFramePayload ||
                 remaining[34] != 1 ||
                 (flags & ~(VirtualFrameFlags.Begin |
                     VirtualFrameFlags.Continue |
@@ -438,7 +395,7 @@ internal static class VirtualFrameParser
                 BinaryPrimitives.ReadUInt64LittleEndian(remaining[24..]),
                 port,
                 flags,
-                remaining.Slice(headerSize, payloadSize).ToArray()));
+                remaining.Slice(VirtualNative.FrameHeaderSize, payloadSize).ToArray()));
             offset += recordSize;
         }
         return result;
@@ -477,21 +434,17 @@ internal static class VirtualProtocol
             var record = new byte[recordSize];
             BinaryPrimitives.WriteUInt32LittleEndian(
                 record, VirtualNative.FrameMagic);
-            BinaryPrimitives.WriteUInt16LittleEndian(
-                record.AsSpan(4), VirtualNative.AbiVersion);
-            BinaryPrimitives.WriteUInt16LittleEndian(
-                record.AsSpan(6), VirtualNative.FrameHeaderSize);
             BinaryPrimitives.WriteUInt32LittleEndian(
-                record.AsSpan(8), (uint)recordSize);
+                record.AsSpan(4), (uint)recordSize);
             BinaryPrimitives.WriteUInt32LittleEndian(
-                record.AsSpan(12), (uint)flags);
+                record.AsSpan(8), (uint)flags);
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                record.AsSpan(12), (uint)size);
             BinaryPrimitives.WriteUInt64LittleEndian(
                 record.AsSpan(24), writeId);
             BinaryPrimitives.WriteUInt16LittleEndian(
                 record.AsSpan(32), port);
             record[34] = 2;
-            BinaryPrimitives.WriteUInt32LittleEndian(
-                record.AsSpan(36), (uint)size);
             payload.Slice(offset, size)
                 .CopyTo(record.AsSpan(VirtualNative.FrameHeaderSize));
             records.Add(record);
@@ -500,9 +453,7 @@ internal static class VirtualProtocol
         return records;
     }
 
-    internal static VirtualMessage Reassemble(
-        IReadOnlyList<VirtualFrame> frames,
-        VirtualDriverVersion version)
+    internal static VirtualMessage Reassemble(IReadOnlyList<VirtualFrame> frames)
     {
         if (frames.Count == 0)
             throw Protocol("Virtual message has no frames.");
@@ -511,7 +462,7 @@ internal static class VirtualProtocol
             first.Flags.HasFlag(VirtualFrameFlags.Continue))
             throw Protocol("A virtual message did not begin with a BEGIN frame.");
         var maximum = checked(
-            (long)version.MaxFramePayload * version.OutboundSlotCount);
+            (long)VirtualNative.MaxFramePayload * VirtualNative.OutboundSlotCount);
         using var payload = new MemoryStream();
         payload.Write(first.Payload);
         var previous = first;

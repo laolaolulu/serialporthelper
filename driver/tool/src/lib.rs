@@ -10,8 +10,6 @@ mod control;
 mod outbound;
 mod registry;
 mod serial;
-mod wdf_compat;
-mod wdf_context;
 
 #[cfg(not(test))]
 extern crate wdk_panic;
@@ -29,7 +27,7 @@ use wdk_sys::{
 };
 
 use crate::serial::SerialSettings;
-use crate::wdf_compat::ObjectAttributes;
+use com_driver_support::ObjectAttributes;
 
 const WDF_DRIVER_CONFIG_SIZE: u32 = core::mem::size_of::<WDF_DRIVER_CONFIG>() as u32;
 const WDF_CHILD_LIST_CONFIG_SIZE: u32 = core::mem::size_of::<WDF_CHILD_LIST_CONFIG>() as u32;
@@ -48,7 +46,7 @@ pub struct ChildContext {
     pub pending_waits: WDFQUEUE,
     pub settings: SerialSettings,
 }
-crate::wdf_context::declare_context_type!(ChildContext);
+com_driver_support::declare_context_type!(ChildContext);
 
 pub struct ControlRequestContext {
     pub port: u16,
@@ -56,7 +54,7 @@ pub struct ControlRequestContext {
     pub instance_id: u64,
     pub timer: wdk_sys::WDFTIMER,
 }
-crate::wdf_context::declare_context_type!(ControlRequestContext);
+com_driver_support::declare_context_type!(ControlRequestContext);
 
 #[unsafe(export_name = "DriverEntry")]
 pub unsafe extern "system" fn driver_entry(

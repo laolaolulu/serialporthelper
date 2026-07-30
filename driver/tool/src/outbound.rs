@@ -3,9 +3,10 @@ use core::cmp::min;
 use core::mem::size_of;
 use core::ptr::{copy, copy_nonoverlapping, null_mut};
 
+use com_abi::align8;
 use com_abi::virtual_port::{
-    ABI_VERSION, Direction, FRAME_FLAG_BEGIN, FRAME_FLAG_CONTINUE, FRAME_FLAG_END, FRAME_MAGIC,
-    FrameHeader, MAX_FRAME_PAYLOAD, OUTBOUND_SLOT_COUNT, align8,
+    Direction, FRAME_FLAG_BEGIN, FRAME_FLAG_CONTINUE, FRAME_FLAG_END, FRAME_MAGIC, FrameHeader,
+    MAX_FRAME_PAYLOAD, OUTBOUND_SLOT_COUNT,
 };
 use wdk::nt_success;
 use wdk_sys::{
@@ -116,16 +117,14 @@ impl OutboundRing {
             let record_size = align8(size_of::<FrameHeader>() + payload_size);
             let header = FrameHeader {
                 magic: FRAME_MAGIC,
-                abi_version: ABI_VERSION,
-                header_size: FrameHeader::size(),
                 record_size: record_size as u32,
                 flags,
+                payload_size: payload_size as u32,
                 sequence,
                 write_id,
                 port,
                 direction: Direction::ComToController as u8,
-                reserved0: 0,
-                payload_size: payload_size as u32,
+                reserved: [0; 5],
             };
             unsafe {
                 copy_nonoverlapping(

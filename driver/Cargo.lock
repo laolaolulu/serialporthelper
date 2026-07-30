@@ -222,10 +222,20 @@ name = "com-abi"
 version = "0.1.0"
 
 [[package]]
+name = "com-driver-support"
+version = "0.1.0"
+dependencies = [
+ "paste",
+ "wdk",
+ "wdk-sys",
+]
+
+[[package]]
 name = "com-monitor-core"
 version = "0.1.0"
 dependencies = [
  "com-abi",
+ "com-driver-support",
  "paste",
  "wdk",
  "wdk-panic",
@@ -237,6 +247,7 @@ name = "com-tool"
 version = "0.1.0"
 dependencies = [
  "com-abi",
+ "com-driver-support",
  "com-monitor-core",
  "paste",
  "wdk",
@@ -250,6 +261,7 @@ name = "com-virtual"
 version = "0.1.0"
 dependencies = [
  "com-abi",
+ "com-driver-support",
  "paste",
  "wdk",
  "wdk-build",

@@ -16,6 +16,7 @@ use com_abi::monitor::{
     Direction, EVENT_FLAG_READER_OVERFLOW, EVENT_FLAG_TRUNCATED, EVENT_MAGIC, EventHeader,
     MAX_MONITORED_PORTS, MAX_PAYLOAD, PortList, PortStatus, format_port_name,
 };
+use com_driver_support::SpinLockGuard;
 
 const RING_TAG: ULONG = u32::from_be_bytes(*b"nMCm");
 const SLOT_COUNT: usize = 1024;
@@ -186,13 +187,11 @@ impl EventRing {
         if !(1..=256).contains(&index) {
             return false;
         }
-        // SAFETY: Initialization creates the lock before public use.
-        unsafe { self.acquire() };
-        // SAFETY: The held spin lock grants stable state access.
-        let monitored = unsafe { Self::bit(&*self.state.get(), index) };
-        // SAFETY: Paired with acquire above.
-        unsafe { self.release() };
-        monitored
+        // SAFETY: Initialization publishes the lock before callbacks can reach this method.
+        let lock = unsafe { (*self.state.get()).lock };
+        // SAFETY: This WDF lock exclusively protects `state`.
+        let state = unsafe { SpinLockGuard::acquire(lock, &self.state) };
+        Self::bit(&state, index)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -234,20 +233,17 @@ impl EventRing {
 
         let header = EventHeader {
             magic: EVENT_MAGIC,
-            abi_version: com_abi::monitor::ABI_VERSION,
-            header_size: EventHeader::size(),
             record_size: record_size as u32,
             flags,
+            process_id,
             sequence,
             timestamp_qpc: query_performance_counter(),
-            process_id,
-            direction: direction as u8,
-            reserved0: [0; 3],
             status,
             payload_size: payload_size as u32,
             original_size: original_size.min(u32::MAX as usize) as u32,
+            direction: direction as u8,
+            reserved0: [0; 3],
             port_name: format_port_name(port_index),
-            reserved1: 0,
         };
 
         let slot = ((sequence - 1) as usize % SLOT_COUNT) * SLOT_SIZE;
@@ -353,13 +349,10 @@ impl EventRing {
     }
 
     pub unsafe fn next_sequence(&self) -> u64 {
-        // SAFETY: Initialization creates the lock before public use.
-        unsafe { self.acquire() };
-        // SAFETY: The held spin lock grants stable state access.
-        let sequence = unsafe { (*self.state.get()).next_sequence };
-        // SAFETY: Paired with acquire above.
-        unsafe { self.release() };
-        sequence
+        // SAFETY: Initialization publishes the lock before callbacks can reach this method.
+        let lock = unsafe { (*self.state.get()).lock };
+        // SAFETY: This WDF lock exclusively protects `state`.
+        unsafe { SpinLockGuard::acquire(lock, &self.state) }.next_sequence
     }
 
     fn bit(state: &EventRingState, index: u16) -> bool {

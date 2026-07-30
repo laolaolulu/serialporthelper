@@ -15,14 +15,12 @@ use wdk_sys::{
 };
 
 use crate::ring::EVENT_RING;
-use crate::wdf_compat::ObjectAttributes;
-use crate::wdf_context::context_type_info;
 use crate::{complete_request, get_client_context, record_init_status};
 use com_abi::monitor::{
-    ABI_VERSION, EventHeader, IOCTL_ADD_PORT, IOCTL_GET_VERSION, IOCTL_QUERY_PORTS,
-    IOCTL_REMOVE_PORT, MAX_MONITORED_PORTS, MAX_PAYLOAD, PortList, PortName, Version,
+    EventHeader, IOCTL_ADD_PORT, IOCTL_QUERY_PORTS, IOCTL_REMOVE_PORT, PortList, PortName,
     parse_port_index,
 };
+use com_driver_support::{ObjectAttributes, Request, context_type_info};
 
 crate::wdf_size_const!(WDF_IO_QUEUE_CONFIG_SIZE, WDF_IO_QUEUE_CONFIG);
 crate::wdf_size_const!(WDF_FILEOBJECT_CONFIG_SIZE, WDF_FILEOBJECT_CONFIG);
@@ -246,36 +244,12 @@ extern "C" fn evt_control_ioctl(
 ) {
     unsafe {
         match ioctl {
-            IOCTL_GET_VERSION => ioctl_get_version(request, output_size),
             IOCTL_ADD_PORT => ioctl_change_port(request, input_size, true),
             IOCTL_REMOVE_PORT => ioctl_change_port(request, input_size, false),
             IOCTL_QUERY_PORTS => ioctl_query_ports(request, output_size),
             _ => complete_request(request, STATUS_INVALID_DEVICE_REQUEST, 0),
         }
     }
-}
-
-unsafe fn ioctl_get_version(request: WDFREQUEST, output_size: usize) {
-    if output_size < size_of::<Version>() {
-        complete_request(request, STATUS_BUFFER_TOO_SMALL, 0);
-        return;
-    }
-    let output = match unsafe { request_output_buffer(request, size_of::<Version>()) } {
-        Ok(output) => output,
-        Err(status) => {
-            complete_request(request, status, 0);
-            return;
-        }
-    };
-    let version = Version {
-        abi_version: ABI_VERSION,
-        event_header_size: EventHeader::size(),
-        max_payload: MAX_PAYLOAD as u32,
-        max_monitored_ports: MAX_MONITORED_PORTS as u32,
-    };
-    // SAFETY: Output was validated for one Version.
-    unsafe { output.cast::<Version>().write(version) };
-    complete_request(request, STATUS_SUCCESS, size_of::<Version>());
 }
 
 unsafe fn ioctl_change_port(request: WDFREQUEST, input_size: usize, add: bool) {
@@ -339,22 +313,8 @@ unsafe fn ioctl_query_ports(request: WDFREQUEST, output_size: usize) {
 }
 
 unsafe fn request_output_buffer(request: WDFREQUEST, minimum: usize) -> Result<*mut u8, NTSTATUS> {
-    let mut output: PVOID = null_mut();
-    // SAFETY: The framework validates the output buffer.
-    let status = unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfRequestRetrieveOutputBuffer,
-            request,
-            minimum,
-            &mut output,
-            null_mut(),
-        )
-    };
-    if nt_success(status) {
-        Ok(output.cast())
-    } else {
-        Err(status)
-    }
+    // SAFETY: The callback owns a live request for the duration of this call.
+    unsafe { Request::from_raw(request) }.output(minimum)
 }
 
 unsafe fn try_complete_read(request: WDFREQUEST, output_size: usize) -> NTSTATUS {
