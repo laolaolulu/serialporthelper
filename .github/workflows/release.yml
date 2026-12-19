@@ -9,6 +9,10 @@ on:
         description: Existing release tag to rebuild (for example v0.1.1)
         required: true
         type: string
+      use_bundled_drivers:
+        description: Use the signed installer files from this tag for a scripts-only release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,7 +60,6 @@ jobs:
           "IS_PRERELEASE=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
           "RELEASE_ARCHIVE=$archivePath" >> $env:GITHUB_ENV
 
-
       - name: Check out release source
         uses: actions/checkout@v4
         with:
@@ -71,13 +74,20 @@ jobs:
           "commit=$commit" >> $env:GITHUB_OUTPUT
 
       - name: Set up Rust release tools
+        if: ${{ !inputs.use_bundled_drivers }}
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          cargo install cargo-make --version 0.37.24 --locked --debug
+          if ($LASTEXITCODE -ne 0) { throw 'cargo-make installation failed' }
+          cargo install rust-script --version 0.36.0 --locked --debug
+          if ($LASTEXITCODE -ne 0) { throw 'rust-script installation failed' }
+          # Keep rust-script linker output below the Windows path limit.
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
+          if ($LASTEXITCODE -ne 0) { throw 'Driver toolchain setup failed' }
           rustup target add x86_64-pc-windows-msvc
-          cargo install cargo-make --locked
 
       - name: Set up Windows Driver Kit
+        if: ${{ !inputs.use_bundled_drivers }}
         run: |
           $sdkVersion = '10.0.26100'
           $versions = (Invoke-RestMethod `
@@ -129,6 +139,7 @@ jobs:
           "LIBCLANG_PATH=$(Split-Path -Parent $libClang)" >> $env:GITHUB_ENV
 
       - name: Build and test-sign drivers
+        if: ${{ !inputs.use_bundled_drivers }}
         working-directory: driver
         run: |
           cargo make package-driver-flow --locked --profile release `
@@ -151,6 +162,12 @@ jobs:
           Copy-Item -LiteralPath `
               (Join-Path $outputRoot 'com_tool_package\WDRLocalTestCert.cer') `
               -Destination $installerRoot -Force
+
+      - name: Validate bundled driver catalogs
+        if: inputs.use_bundled_drivers
+        run: |
+          & .\installer\install.ps1 -ValidateOnly -NonInteractive
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled driver validation failed' }
 
       - name: Build safe installer archive
         run: |
@@ -228,7 +245,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               throw "GitHub Release creation failed with exit code $LASTEXITCODE."
           }
-
 
       - name: Check optional SDK destinations
         id: targets
