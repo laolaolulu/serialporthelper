@@ -110,14 +110,14 @@ impl Session {
                     "the complete laolaolulu.serialport driver suite is not installed",
                 ));
             }
-            if !test_signing_enabled()? {
-                return Err(Error::new(
-                    ErrorKind::TestSigningRequired,
-                    "Windows is not booted in Test Signing mode",
-                ));
-            }
             // 局部变量 exit_code：保存操作返回的状态码或结果。
             let exit_code = install_elevated(options.force_reinstall)?;
+            if exit_code == 3011 {
+                return Err(Error::new(
+                    ErrorKind::TestSigningRequired,
+                    "Run install.cmd to enable Test Signing, restart Windows, then run install.cmd again",
+                ));
+            }
             if exit_code != 0 && exit_code != 3010 {
                 return Err(Error::new(
                     ErrorKind::InstallFailed,
@@ -726,46 +726,6 @@ fn query_service(service: SC_HANDLE) -> Result<SERVICE_STATUS_PROCESS> {
     } else {
         Ok(status)
     }
-}
-
-// 函数 test_signing_enabled：检查输入或当前状态是否满足约束。
-fn test_signing_enabled() -> Result<bool> {
-    #[repr(C)]
-    // 结构体 CodeIntegrity：集中表达该模块中的相关数据和行为。
-    struct CodeIntegrity {
-        length: u32,
-        options: u32,
-    }
-    unsafe extern "system" {
-        // 函数 NtQuerySystemInformation：封装对应处理步骤，并集中管理其状态与错误边界。
-        fn NtQuerySystemInformation(
-            class: i32,
-            information: *mut c_void,
-            length: u32,
-            returned: *mut u32,
-        ) -> i32;
-    }
-    // 局部变量 information：保存当前处理步骤所需的中间值。
-    let mut information = CodeIntegrity {
-        length: size_of::<CodeIntegrity>() as u32,
-        options: 0,
-    };
-    // 局部变量 status：保存操作返回的状态码或结果。
-    let status = unsafe {
-        NtQuerySystemInformation(
-            103,
-            (&mut information as *mut CodeIntegrity).cast(),
-            information.length,
-            null_mut(),
-        )
-    };
-    if status != 0 {
-        return Err(Error::new(
-            ErrorKind::Native,
-            format!("NtQuerySystemInformation failed: 0x{status:08X}"),
-        ));
-    }
-    Ok(information.options & 0x2 != 0)
 }
 
 // 函数 install_elevated：封装对应处理步骤，并集中管理其状态与错误边界。

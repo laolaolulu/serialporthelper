@@ -82,14 +82,14 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
                     throw new SerialPortHelperException(
                         SerialPortHelperErrorKind.NotInstalled,
                         "The complete laolaolulu.serialport driver suite is not installed.");
-                if (!IsTestSigningEnabled())
-                    throw new SerialPortHelperException(
-                        SerialPortHelperErrorKind.TestSigningRequired,
-                        "Windows is not booted in Test Signing mode.");
-
                 // 局部变量 exitCode：保存操作返回的状态码或结果。
                 var exitCode = await InstallElevatedAsync(
                     options.ForceReinstall).ConfigureAwait(false);
+                if (exitCode == 3011)
+                    throw new SerialPortHelperException(
+                        SerialPortHelperErrorKind.TestSigningRequired,
+                        "Run install.cmd to enable Test Signing, restart Windows, then run install.cmd again.");
+
                 if (exitCode is not (0 or 3010))
                     throw new SerialPortHelperException(
                         SerialPortHelperErrorKind.InstallFailed,
@@ -193,19 +193,6 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
         var filters = key?.GetValue("UpperFilters") as string[];
         return filters?.Contains(
             ToolService, StringComparer.OrdinalIgnoreCase) == true;
-    }
-
-    // 方法 IsTestSigningEnabled：检查输入或当前状态是否满足约束。
-    private static bool IsTestSigningEnabled()
-    {
-        // 局部变量 information：保存当前处理步骤所需的中间值。
-        var information = new CodeIntegrityInformation {
-            Length = (uint)Marshal.SizeOf<CodeIntegrityInformation>()
-        };
-        // 局部变量 status：保存操作返回的状态码或结果。
-        var status = NativeMethods.NtQuerySystemInformation(
-            103, ref information, information.Length, 0);
-        return status == 0 && (information.Options & 0x2) != 0;
     }
 
     // 方法 EnsureServiceRunning：等待并确保目标状态已经就绪。

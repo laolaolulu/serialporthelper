@@ -553,8 +553,7 @@ $RequiredFiles = @(
     $ToolInf,
     (Join-Path $PackageDirectory 'com_tool.sys'),
     $VirtualInf,
-    (Join-Path $PackageDirectory 'com_virtual.sys'),
-    $CertificatePath
+    (Join-Path $PackageDirectory 'com_virtual.sys')
 ) + $Catalogs
 foreach ($Path in $RequiredFiles) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -570,18 +569,28 @@ if ($Signatures.Count -ne 2 -or
     ($Signatures | Where-Object { -not $_.SignerCertificate })) {
     throw 'Every driver catalog must have an Authenticode signer. (每个驱动目录文件都必须具有 Authenticode 签名。)'
 }
-# 变量 $SignerThumbprints：保存当前处理步骤所需的中间值。
-$SignerThumbprints =
-    @($Signatures.SignerCertificate.Thumbprint | Sort-Object -Unique)
-if ($SignerThumbprints.Count -ne 1) {
-    throw 'All driver catalogs must be signed by the same certificate. (所有驱动目录文件必须由同一个证书签名。)'
-}
-# 变量 $Certificate：保存当前处理步骤所需的中间值。
-$Certificate =
-    [Security.Cryptography.X509Certificates.X509Certificate2]::new(
-        $CertificatePath)
-if ($Certificate.Thumbprint -ne $SignerThumbprints[0]) {
-    throw 'WDRLocalTestCert.cer does not match the catalog signer. (WDRLocalTestCert.cer 与驱动目录签名者不匹配。)'
+# A trusted local test certificate can also report Valid.
+$Production = @($Signatures | Where-Object {
+    $_.Status -eq 'Valid' -and
+    $_.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)' -and
+    $_.SignerCertificate.Subject -match '^CN=Microsoft Windows Hardware Compatibility Publisher(?:,|$)'
+})
+$TestPackage = $Production.Count -ne $Catalogs.Count
+if ($TestPackage) {
+    if ($Production.Count -or -not (Test-Path -LiteralPath $CertificatePath -PathType Leaf)) {
+        throw '无法确认正式签名或测试证书缺失。请使用同一版本的完整驱动包。'
+    }
+    $Certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($CertificatePath)
+    foreach ($Signature in $Signatures) {
+        if ($Signature.SignerCertificate.Thumbprint -ne $Certificate.Thumbprint -or
+            $Certificate.Subject -ne 'CN=WDRLocalTestCert' -or
+            $Signature.Status -notin @('Valid','NotTrusted','UnknownError')) {
+            throw '驱动签名异常或与测试证书不匹配，已停止安装。'
+        }
+    }
+    Write-Host '检测到测试签名驱动。'
+} else {
+    Write-Host '检测到 Microsoft 正式签名驱动，无需测试模式。'
 }
 if ($ValidateOnly) {
     Write-Host (
@@ -595,8 +604,35 @@ if (-not (Test-Administrator)) {
     Invoke-ElevatedSelf
 }
 
+# 变量 $SuiteComplete：保存当前处理步骤所需的中间值。
+$SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
+if ($SuiteComplete -and -not $ForceReinstall) {
+    Write-Host 'The complete com-tool driver suite is already installed. (完整的 com-tool 驱动套件已经安装。)'
+    Complete-Installer -ExitCode 0
+}
+
+if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {
+    Write-Warning 'TEST_SIGNING_REQUIRED: 本次启动未进入测试签名模式。尚未安装驱动。'
+    Write-Host '启用后会放宽系统的驱动签名限制，仅建议在测试设备上使用。重启后请再次运行 install.cmd。'
+    if ($NonInteractive) { Complete-Installer -ExitCode 3011 }
+
+    if ((Read-Host '是否启用测试签名模式？如已启用但尚未重启，请选 N 并手动重启 [y/N]') -notmatch '^(y|yes)$') {
+        Complete-Installer -ExitCode 1223
+    }
+    & bcdedit.exe /set '{current}' testsigning on
+    if ($LASTEXITCODE -ne 0) {
+        throw '无法启用测试签名。请检查 Secure Boot 和 BitLocker 策略，确认备份恢复密钥后再处理。未安装驱动。'
+    }
+    Write-Host '设置已保存，重启后生效。请保存工作，重启后重新运行 install.cmd，脚本会再次检查当前启动模式。'
+    if ((Read-Host '是否现在重启 Windows？选择 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+        Restart-Computer -ErrorAction Stop
+        exit 3010
+    }
+    Complete-Installer -ExitCode 3010
+}
+
 Write-Host 'Installing the laolaolulu.serialport driver suite... (正在安装 laolaolulu.serialport 驱动套件...)'
-if ($Signatures | Where-Object Status -ne 'Valid') {
+if ($TestPackage) {
     foreach ($Store in @(
             'Cert:\LocalMachine\Root',
             'Cert:\LocalMachine\TrustedPublisher')) {
@@ -613,31 +649,6 @@ if ($Signatures | Where-Object Status -ne 'Valid') {
     if ($Signatures | Where-Object Status -ne 'Valid') {
         throw 'Catalog signature validation failed after trusting WDRLocalTestCert.cer. (信任 WDRLocalTestCert.cer 后，驱动目录签名验证仍然失败。)'
     }
-}
-
-# 变量 $SuiteComplete：保存当前处理步骤所需的中间值。
-$SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
-if ($SuiteComplete -and -not $ForceReinstall) {
-    Write-Host 'The complete com-tool driver suite is already installed. (完整的 com-tool 驱动套件已经安装。)'
-    Complete-Installer -ExitCode 0
-}
-
-if (-not (Test-CurrentBootTestSigning)) {
-    if ($NonInteractive) {
-        throw 'TEST_SIGNING_REQUIRED: Windows is not booted in Test Signing mode. (Windows 当前未以测试签名模式启动。)'
-    }
-    Write-Warning 'Windows is not currently booted in Test Signing mode. (Windows 当前未以测试签名模式启动。)'
-    # 变量 $Answer：保存当前处理步骤所需的中间值。
-    $Answer = Read-Host 'Enable Test Signing and restart Windows now? [y/N] (是否启用测试签名并立即重启 Windows？[y/N])'
-    if ($Answer -notmatch '^(?i:y|yes)$') {
-        throw 'Installation cancelled because Test Signing is disabled. (测试签名已禁用，安装已取消。)'
-    }
-    & bcdedit.exe /set testsigning on
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Could not enable Test Signing. Check Secure Boot and BitLocker policy. (无法启用测试签名，请检查安全启动和 BitLocker 策略。)'
-    }
-    Restart-Computer -Force
-    Complete-Installer -ExitCode 3010
 }
 
 if ((Test-AnySuiteState) -or $ForceReinstall) {

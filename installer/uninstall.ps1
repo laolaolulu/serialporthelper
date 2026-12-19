@@ -559,21 +559,87 @@ if ((Get-SuiteDevices).Count -ne 0) {
     $RestartRequired = $true
 }
 
-# 变量 $ExitCode：保存操作返回的状态码或结果。
-$ExitCode = 0
-if ($RestartRequired) {
-    Write-Warning 'Uninstallation is complete, but Windows must be restarted to finish removing the driver. (卸载操作已完成，但必须重启 Windows 才能完成驱动删除。)'
-    # 变量 $ExitCode：保存操作返回的状态码或结果。
-    $ExitCode = 3010
-    if (-not $NonInteractive) {
-        # 变量 $Answer：保存当前处理步骤所需的中间值。
-        $Answer = Read-Host 'Restart Windows now? [y/N] (是否现在重启 Windows？[y/N])'
-        if ($Answer -match '^(?i:y|yes)$') {
-            Restart-Computer
+function Test-CurrentBootTestSigning {
+    if (-not ('SerialPortHelperInstaller.CodeIntegrity' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace SerialPortHelperInstaller
+{
+    public static class CodeIntegrity
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Information
+        {
+            public UInt32 Length;
+            public UInt32 Options;
+        }
+
+        [DllImport("ntdll.dll")]
+        private static extern Int32 NtQuerySystemInformation(
+            Int32 informationClass,
+            ref Information information,
+            UInt32 informationLength,
+            IntPtr returnLength);
+
+        public static bool IsTestSigningEnabled()
+        {
+            Information information = new Information();
+            information.Length =
+                (UInt32)Marshal.SizeOf(typeof(Information));
+            Int32 status = NtQuerySystemInformation(
+                103, ref information, information.Length, IntPtr.Zero);
+            if (status != 0)
+                throw new InvalidOperationException(
+                    "NtQuerySystemInformation failed: 0x" +
+                    status.ToString("X8"));
+            return (information.Options & 0x2u) != 0;
         }
     }
+}
+'@
+    }
+    return [SerialPortHelperInstaller.CodeIntegrity]::IsTestSigningEnabled()
+}
+
+$ExitCode = 0
+if ($RestartRequired) {
+    Write-Warning '请重启 Windows 以完成驱动删除。'
+    $ExitCode = 3010
 } else {
-    Write-Host 'The com-tool driver suite was removed successfully; no restart is required. (com-tool 驱动套件已成功删除，无需重启。)'
+    Write-Host 'com-tool 驱动套件已成功卸载。'
+}
+
+# 自动重装和安装失败回滚也调用此脚本，不能修改启动配置。
+if (-not $NonInteractive) {
+    try {
+        if (Test-CurrentBootTestSigning) {
+            Write-Warning 'Windows 当前处于测试签名模式。关闭后，其他依赖测试签名的驱动可能无法加载。'
+            $Answer = Read-Host '是否关闭测试签名，重启后恢复正常模式？[y/N]'
+            if ($Answer -match '^(y|yes)$') {
+                & bcdedit.exe /set '{current}' testsigning off
+                if ($LASTEXITCODE -ne 0) {
+                    throw "BCDEdit 返回错误码 $LASTEXITCODE"
+                }
+                $ExitCode = 3010
+                Write-Host '已设置关闭测试签名。请保存工作，重启 Windows 后将恢复正常模式。'
+            } else {
+                Write-Host '未更改测试签名设置。'
+            }
+        }
+    } catch {
+        Write-Warning "无法确认或关闭测试签名，请检查系统启动配置。$($_.Exception.Message)"
+        $ExitCode = 1
+    }
+    if ($ExitCode -eq 3010 -and (Read-Host '是否现在重启 Windows？选 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+        try {
+            Restart-Computer -ErrorAction Stop
+            exit 3010
+        } catch {
+            Write-Warning "自动重启失败，请手动重启 Windows。$($_.Exception.Message)"
+        }
+    }
 }
 
 if ($WaitForExit -and -not $NonInteractive) {
