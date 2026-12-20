@@ -1,0 +1,37 @@
+name: 同步到 CNB
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cnb-serialporthelper
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'laolaolulu/serialporthelper'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 获取 GitHub 当前全部分支和标签
+        run: git clone --bare "https://github.com/$GITHUB_REPOSITORY.git" mirror.git
+      - name: 推送分支和标签到 CNB
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_SERIALPORTHELPER_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CNB_TOKEN" ]]; then
+            echo "::error::Missing repository secret CNB_SERIALPORTHELPER_TOKEN"
+            exit 1
+          fi
+          auth=$(printf 'cnb:%s' "$CNB_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://cnb.cool/.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          git -C mirror.git push https://cnb.cool/laolaolulu/serialporthelper.git 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
