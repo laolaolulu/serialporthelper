@@ -461,6 +461,14 @@ if (-not (Test-Administrator)) {
 
 Write-Host 'Uninstalling the laolaolulu.serialport driver suite... (正在卸载 laolaolulu.serialport 驱动套件...)'
 # 变量 $RestartRequired：记录对应条件或生命周期状态。
+# 取消等待中的手动安装，避免卸载后下次登录又重新安装。
+if (-not $NonInteractive) {
+    $resumeKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
+    if (Get-ItemPropertyValue -LiteralPath $resumeKey -Name SerialPortHelperResume -ErrorAction SilentlyContinue) {
+        Remove-ItemProperty -LiteralPath $resumeKey -Name SerialPortHelperResume
+        Write-Host '已取消重启后继续安装。'
+    }
+}
 $RestartRequired = $false
 # 变量 $HadMonitorState：保存当前请求、上下文或配置状态。
 $HadMonitorState =

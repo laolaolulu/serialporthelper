@@ -9,7 +9,7 @@
 
 - Windows 10 1903 或更高版本，x64。
 - Rust MSVC 目标 `x86_64-pc-windows-msvc`。
-- 当前驱动使用测试签名；首次自动安装前，Windows 必须已经以 Test Signing 模式启动。
+- 当前驱动使用测试签名；首次安装时会检查 Windows 测试签名模式。
 - 自动安装会弹出一次 UAC 管理员授权窗口。
 
 ```toml
@@ -81,7 +81,7 @@ if let Err(error) = result {
 }
 ```
 
-> 自动安装要求 Windows 已经处于测试签名模式。否则返回 `ErrorKind::TestSigningRequired`，不会继续进行半套安装。
+> 测试签名驱动在普通模式下会提示是否启用测试模式。确认后初始化返回 RebootRequired，重启并登录管理员账户后继续安装。完成后请重新初始化 SDK。无人值守程序请关闭自动安装并预先部署驱动。
 
 ## 3. 串口监控
 

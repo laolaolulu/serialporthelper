@@ -6,7 +6,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 
 namespace Laolaolulu.SerialPort;
 
@@ -85,6 +84,12 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
                 // 局部变量 exitCode：保存操作返回的状态码或结果。
                 var exitCode = await InstallElevatedAsync(
                     options.ForceReinstall).ConfigureAwait(false);
+                if (exitCode == 1223)
+                    throw new SerialPortHelperException(
+                        SerialPortHelperErrorKind.ElevationCancelled, "Installation cancelled.");
+                if (exitCode == 3010 && !IsInstallationComplete())
+                    throw new SerialPortHelperException(
+                        SerialPortHelperErrorKind.RebootRequired, "Restart Windows to continue installation.");
                 if (exitCode == 3011)
                     throw new SerialPortHelperException(
                         SerialPortHelperErrorKind.TestSigningRequired,
@@ -295,19 +300,12 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
             // 局部变量 script：保存当前处理步骤所需的中间值。
             var script = Path.Combine(directory, "install.ps1");
             // 局部变量 command：保存当前处理步骤所需的中间值。
-            var command =
-                $"& '{Escape(script)}' -PackageDirectory '{Escape(directory)}' " +
-                "-NonInteractive" +
-                (forceReinstall ? " -ForceReinstall" : string.Empty);
-            // 局部变量 encoded：保存当前处理步骤所需的中间值。
-            var encoded =
-                Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-            // 局部变量 start：保存当前处理步骤所需的中间值。
             var start = new ProcessStartInfo {
                 FileName = "powershell.exe",
                 Arguments =
-                    "-NoLogo -NoProfile -NonInteractive " +
-                    "-ExecutionPolicy Bypass -EncodedCommand " + encoded,
+                    $"-NoLogo -NoProfile -ExecutionPolicy Bypass -File \"{script}\" " +
+                    $"-PackageDirectory \"{directory}\" -WaitOnError" +
+                    (forceReinstall ? " -ForceReinstall" : string.Empty),
                 UseShellExecute = true,
                 Verb = "runas",
                 WindowStyle = ProcessWindowStyle.Normal,
@@ -383,10 +381,6 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
         }
         return directory;
     }
-
-    // 方法 Escape：封装对应处理步骤，并集中管理其状态与错误边界。
-    private static string Escape(string value) =>
-        value.Replace("'", "''", StringComparison.Ordinal);
 
     // 方法 ValidatePlatform：检查输入或当前状态是否满足约束。
     private static void ValidatePlatform()

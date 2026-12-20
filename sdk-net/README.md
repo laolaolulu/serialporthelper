@@ -12,7 +12,7 @@ SDK 支持检查并自动安装驱动、监控物理或虚拟 COM 口、动态�
 
 - Windows 10 1903 或更高版本，x64。
 - .NET 8，应用程序目标框架应为 `net8.0-windows`，平台应为 x64。
-- 当前驱动使用测试签名；首次自动安装前，Windows 必须已经以测试签名模式启动。
+- 当前驱动使用测试签名；首次安装时会检查 Windows 测试签名模式。
 - 初始化时如需安装驱动，会弹出一次 UAC 管理员授权窗口。
 
 项目引用示例：
@@ -68,7 +68,7 @@ Console.WriteLine($"是否需要重启 Windows：{session.RestartRequired}");
 
 完整套件已经安装时不会重复安装。安装退出码为 `3010` 时，Session 仍会创建成功，但 `RestartRequired` 为 `true`。此时应尽快重启 Windows，使监控过滤器附加到已经存在的物理串口。
 
-> 自动安装当前要求 Windows 已经处于 Test Signing 模式。若未启用，初始化返回 `TestSigningRequired`，不会继续执行半套安装。启用测试签名通常还需要处理 Secure Boot 和 BitLocker 恢复密钥，建议仅在测试机或虚拟机上操作。
+> 测试签名驱动在普通模式下会提示是否启用测试模式。确认后初始化返回 RebootRequired，重启并登录管理员账户后继续安装。完成后请重新初始化 SDK。无人值守程序请关闭自动安装并预先部署驱动。
 
 ### 2.2 初始化选项
 

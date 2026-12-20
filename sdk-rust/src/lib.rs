@@ -47,8 +47,7 @@ const DEVICE_PATH: &str = r"\\.\com-monitor";
 // 常量或全局状态 CLASS_KEY：保存名称、路径或文本配置值。
 const CLASS_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}";
-// 常量或全局状态 VIRTUAL_ROOT_KEY：保存名称、路径或文本配置值。
-const VIRTUAL_ROOT_KEY: &str = r"SYSTEM\CurrentControlSet\Enum\ROOT\COMVIRTUAL_BUS";
+const VIRTUAL_BUS_ID: &str = r"ROOT\COMVIRTUAL_BUS";
 
 #[derive(Debug, Clone)]
 // 结构体 Options：集中表达该模块中的相关数据和行为。
@@ -112,6 +111,12 @@ impl Session {
             }
             // 局部变量 exit_code：保存操作返回的状态码或结果。
             let exit_code = install_elevated(options.force_reinstall)?;
+            if exit_code == 1223 {
+                return Err(Error::new(ErrorKind::ElevationCancelled, "Installation cancelled"));
+            }
+            if exit_code == 3010 && !installation_complete()? {
+                return Err(Error::new(ErrorKind::RebootRequired, "Restart Windows to continue installation"));
+            }
             if exit_code == 3011 {
                 return Err(Error::new(
                     ErrorKind::TestSigningRequired,
@@ -517,7 +522,7 @@ fn normalize_port(name: &str) -> Result<String> {
 fn installation_complete() -> Result<bool> {
     Ok(service_exists(SERVICE_NAME)?
         && upper_filters_contains_service()?
-        && registry_key_exists(VIRTUAL_ROOT_KEY))
+        && virtual_bus_present()?)
 }
 
 // 函数 service_exists：封装对应处理步骤，并集中管理其状态与错误边界。
@@ -541,28 +546,65 @@ fn service_exists(service_name: &str) -> Result<bool> {
     Ok(true)
 }
 
-// 函数 registry_key_exists：封装对应处理步骤，并集中管理其状态与错误边界。
-fn registry_key_exists(path: &str) -> bool {
-    // 局部变量 path：保存名称、路径或文本配置值。
-    let path = wide(path);
-    // 局部变量 key：保存名称、路径或文本配置值。
-    let mut key = null_mut();
-    // 局部变量 status：保存操作返回的状态码或结果。
-    let status = unsafe {
-        RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            path.as_ptr(),
-            0,
-            KEY_QUERY_VALUE,
-            &mut key,
-        )
-    };
-    if status == ERROR_SUCCESS {
-        unsafe { RegCloseKey(key) };
-        true
-    } else {
-        false
+// Windows generates the instance path independently of the INF hardware ID.
+fn virtual_bus_present() -> Result<bool> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
+    let service = wide(SERVICE_NAME);
+    let flags = CM_GETIDLIST_FILTER_SERVICE | CM_GETIDLIST_FILTER_PRESENT;
+    for _ in 0..3 {
+        let mut size = 0;
+        let status = unsafe { CM_Get_Device_ID_List_SizeW(&mut size, service.as_ptr(), flags) };
+        if status != CR_SUCCESS {
+            return Err(Error::new(
+                ErrorKind::Native,
+                format!("Cannot size bus list: {status}"),
+            ));
+        }
+        let mut ids = vec![0u16; size as usize];
+        let status =
+            unsafe { CM_Get_Device_ID_ListW(service.as_ptr(), ids.as_mut_ptr(), size, flags) };
+        if status == CR_BUFFER_SMALL {
+            continue;
+        }
+        if status != CR_SUCCESS {
+            return Err(Error::new(
+                ErrorKind::Native,
+                format!("Cannot enumerate buses: {status}"),
+            ));
+        }
+        for id in ids.split(|c| *c == 0).take_while(|id| !id.is_empty()) {
+            let path = wide(&format!(
+                r"SYSTEM\CurrentControlSet\Enum\{}",
+                String::from_utf16_lossy(id)
+            ));
+            let mut hardware = vec![0u16; 4096];
+            let mut bytes = (hardware.len() * 2) as u32;
+            let status = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    path.as_ptr(),
+                    wide("HardwareID").as_ptr(),
+                    RRF_RT_REG_MULTI_SZ,
+                    null_mut(),
+                    hardware.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            if status == ERROR_SUCCESS && matches_bus(&hardware[..bytes as usize / 2]) {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
     }
+    Err(Error::new(
+        ErrorKind::Native,
+        "Device list changed during bus detection",
+    ))
+}
+
+fn matches_bus(ids: &[u16]) -> bool {
+    ids.split(|c| *c == 0)
+        .any(|id| String::from_utf16_lossy(id).eq_ignore_ascii_case(VIRTUAL_BUS_ID))
 }
 
 // 函数 upper_filters_contains_service：封装对应处理步骤，并集中管理其状态与错误边界。
@@ -736,7 +778,7 @@ fn install_elevated(force_reinstall: bool) -> Result<u32> {
     let script = directory.join("install.ps1");
     // 局部变量 parameters：保存当前处理步骤所需的中间值。
     let parameters = format!(
-        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" -PackageDirectory \"{}\" -NonInteractive{}",
+        "-NoLogo -NoProfile -ExecutionPolicy Bypass -File \"{}\" -PackageDirectory \"{}\" -WaitOnError{}",
         script.display(),
         directory.display(),
         if force_reinstall {
@@ -945,6 +987,20 @@ fn read_utf16(bytes: &[u8]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_bus_hardware_ids() {
+        assert!(matches_bus(&wide("other\0root\\comvirtual_bus\0")));
+        assert!(!matches_bus(&wide(r"ROOT\COMVIRTUAL_BUS_OTHER")));
+        assert!(!matches_bus(&[]));
+    }
+
+    #[test]
+    #[ignore = "requires an installed virtual bus"]
+    fn detects_installed_bus() {
+        assert!(virtual_bus_present().unwrap());
+        assert!(upper_filters_contains_service().unwrap());
+    }
 
     #[test]
     // 函数 normalizes_valid_ports：封装对应处理步骤，并集中管理其状态与错误边界。

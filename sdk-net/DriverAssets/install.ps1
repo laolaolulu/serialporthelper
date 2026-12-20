@@ -7,6 +7,8 @@ param(
     [switch]$ForceReinstall,
     [switch]$NonInteractive,
     [switch]$ValidateOnly,
+    [switch]$WaitOnError,
+    [switch]$ResumeInstall,
     [switch]$WaitForExit
 )
 
@@ -115,9 +117,62 @@ function Wait-ForInstallerExit {
 }
 
 # 函数 Complete-Installer：完成挂起操作并回传状态和结果长度。
+
+# SDK 退出时会删除临时目录，续装仅使用管理员目录中的安装文件。
+function Register-DriverResume {
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
+    $name = 'SerialPortHelperResume'
+    if ($null -ne (Get-Item -LiteralPath $key -ErrorAction Stop).GetValue($name)) {
+        Write-Host '已有待继续的安装，请先重启 Windows。'
+        return
+    }
+    $stage = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ('SerialPortHelper-' + [guid]::NewGuid().ToString('N'))
+    $entry = Join-Path $stage 'install.ps1'
+    $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $cmd = '"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -ResumeInstall -WaitForExit -RestartPorts' -f $shell,$entry
+    if ($ForceReinstall) { $cmd += ' -ForceReinstall' }
+    if ($cmd.Length -gt 260) { throw '续装路径过长，未修改启动项。' }
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    $registered = $false
+    try {
+        foreach ($file in $RequiredFiles + @($CertificatePath)) {
+            Copy-Item -LiteralPath $file -Destination $stage
+        }
+        foreach ($file in 'install.ps1','uninstall.ps1','restart-ports.ps1') {
+            Copy-Item -LiteralPath (Join-Path $ScriptDirectory $file) -Destination $stage
+        }
+        New-ItemProperty -LiteralPath $key -Name $name -Value $cmd -PropertyType String | Out-Null
+        $registered = $true
+        & bcdedit.exe /set '{current}' testsigning on
+        if ($LASTEXITCODE -ne 0) {
+            throw '无法启用测试签名。请检查 Secure Boot 和 BitLocker 策略。已取消续装，未安装驱动。'
+        }
+    } catch {
+        if ($registered) { Remove-ItemProperty -LiteralPath $key -Name $name }
+        Remove-ResumeFiles $stage
+        throw
+    }
+}
+
+function Remove-ResumeFiles([string]$Directory) {
+    $root = [Environment]::GetFolderPath('ProgramFiles')
+    if ((Split-Path -Parent $Directory) -ne $root -or
+        (Split-Path -Leaf $Directory) -notmatch '^SerialPortHelper-[0-9a-f]{32}$' -or
+        ((Get-Item -LiteralPath $Directory).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    foreach ($leaf in 'com_tool.inf','com_tool.sys','com_tool.cat','com_virtual.inf','com_virtual.sys','com_virtual.cat',
+                     'WDRLocalTestCert.cer','install.ps1','uninstall.ps1','restart-ports.ps1') {
+        [IO.File]::Delete((Join-Path $Directory $leaf))
+    }
+    [IO.Directory]::Delete($Directory, $false)
+}
+
 function Complete-Installer {
     param([Parameter(Mandatory = $true)][int]$ExitCode)
 
+    if ($ResumeInstall -and $ExitCode -eq 0 -and -not $ValidateOnly) {
+        try { Remove-ResumeFiles $ScriptDirectory } catch { Write-Warning $_.Exception.Message }
+    }
+    if ($WaitOnError -and $ExitCode -in 3010,3011) { $WaitForExit = $true }
     Wait-ForInstallerExit
     exit $ExitCode
 }
@@ -145,7 +200,7 @@ function Invoke-ElevatedSelf {
     )
     foreach ($Switch in @(
             'RestartPorts', 'ForceReinstall', 'NonInteractive',
-            'ValidateOnly', 'WaitForExit')) {
+            'ValidateOnly', 'WaitOnError', 'ResumeInstall', 'WaitForExit')) {
         if (Get-Variable -Name $Switch -ValueOnly) {
             $Arguments += "-$Switch"
         }
@@ -526,6 +581,7 @@ function Invoke-FullUninstall {
 }
 
 trap {
+    if ($WaitOnError) { $WaitForExit = $true }
     # 变量 $ErrorActionPreference：保存当前处理步骤所需的中间值。
     $ErrorActionPreference = 'Continue'
     Write-Host "Installation failed: $($_.Exception.Message) (安装失败。)" `
@@ -604,31 +660,34 @@ if (-not (Test-Administrator)) {
     Invoke-ElevatedSelf
 }
 
+if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {
+    Write-Warning '当前驱动为测试签名，Windows 本次启动未进入测试签名模式。尚未安装驱动。'
+    if ($NonInteractive) { Complete-Installer -ExitCode 3011 }
+    if ($ResumeInstall) {
+        Write-Warning '重启后仍未进入测试模式。请检查启动项、Secure Boot 和 BitLocker 策略后重新运行安装程序。不会再次自动重启。'
+        Complete-Installer -ExitCode 3011
+    }
+
+    Write-Host '启用测试签名会放宽系统驱动签名限制，仅建议用于测试设备。请先保存工作并备份 BitLocker 恢复密钥。'
+    Write-Host '同意后将暂存安装包，下次重启并使用管理员账户登录时自动继续安装，可能需要确认管理员授权。'
+    if ((Read-Host '是否启用测试签名并安排重启后继续安装？[y/N]') -notmatch '^(y|yes)$') {
+        Complete-Installer -ExitCode 1223
+    }
+
+    Register-DriverResume
+    Write-Host '设置已保存。请重启 Windows，登录管理员账户并按提示完成安装。若窗口未出现，请重新运行 install.cmd 或再次启动 SDK 安装。'
+    if ((Read-Host '是否现在重启 Windows？选择 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+        Restart-Computer -ErrorAction Stop
+        exit 3010
+    }
+    exit 3010
+}
+
 # 变量 $SuiteComplete：保存当前处理步骤所需的中间值。
 $SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
 if ($SuiteComplete -and -not $ForceReinstall) {
     Write-Host 'The complete com-tool driver suite is already installed. (完整的 com-tool 驱动套件已经安装。)'
     Complete-Installer -ExitCode 0
-}
-
-if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {
-    Write-Warning 'TEST_SIGNING_REQUIRED: 本次启动未进入测试签名模式。尚未安装驱动。'
-    Write-Host '启用后会放宽系统的驱动签名限制，仅建议在测试设备上使用。重启后请再次运行 install.cmd。'
-    if ($NonInteractive) { Complete-Installer -ExitCode 3011 }
-
-    if ((Read-Host '是否启用测试签名模式？如已启用但尚未重启，请选 N 并手动重启 [y/N]') -notmatch '^(y|yes)$') {
-        Complete-Installer -ExitCode 1223
-    }
-    & bcdedit.exe /set '{current}' testsigning on
-    if ($LASTEXITCODE -ne 0) {
-        throw '无法启用测试签名。请检查 Secure Boot 和 BitLocker 策略，确认备份恢复密钥后再处理。未安装驱动。'
-    }
-    Write-Host '设置已保存，重启后生效。请保存工作，重启后重新运行 install.cmd，脚本会再次检查当前启动模式。'
-    if ((Read-Host '是否现在重启 Windows？选择 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
-        Restart-Computer -ErrorAction Stop
-        exit 3010
-    }
-    Complete-Installer -ExitCode 3010
 }
 
 Write-Host 'Installing the laolaolulu.serialport driver suite... (正在安装 laolaolulu.serialport 驱动套件...)'
