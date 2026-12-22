@@ -27,7 +27,8 @@ function Find-WdkTool {
     # 变量 $WindowsKits：保存当前处理步骤所需的中间值。
     $WindowsKits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
     # 变量 $Tool：保存当前处理步骤所需的中间值。
-    $Roots = @($WindowsKits)
+    $Roots = @($WindowsKits, $env:WindowsSdkBinPath) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    $Roots = @($Roots)
     if ($env:WDKContentRoot) { $Roots += $env:WDKContentRoot }
     $Tool = Get-ChildItem -Path $Roots -Recurse -Filter $Name -File |
         Where-Object { $_.Directory.Name -in $Architecture } |

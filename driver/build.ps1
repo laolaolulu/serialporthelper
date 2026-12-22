@@ -39,6 +39,7 @@ if ([string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH) -or
 # 变量 $CargoArguments：保存当前处理步骤所需的中间值。
 $CargoArguments = @(
     $(if ($CheckOnly) { 'check' } else { 'build' })
+    '--locked'
     '--workspace'
     '--target'
     $Target

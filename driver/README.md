@@ -68,12 +68,10 @@ Test-Path "$env:LIBCLANG_PATH\libclang.dll"
 
 ### GitHub Release 构建
 
-GitHub Release 与 `windows-drivers-rs` 官方 CI 一致，通过 NuGet 获取匹配的 WDK/SDK
-并设置 WDK 环境变量，然后执行标准工作区任务：
+GitHub Release 使用 NuGet 提供的 WDK/SDK，在 driver 目录执行与本地相同的双驱动测试签名脚本。
 
 ```powershell
-cargo make package-driver-flow --locked --profile release `
-    --target x86_64-pc-windows-msvc --workspace
+.\sign-test.ps1
 ```
 
 构建流程保持为四步：Cargo 编译两个驱动、复制并改名为 `.sys`、使用 StampInf/InfVerif

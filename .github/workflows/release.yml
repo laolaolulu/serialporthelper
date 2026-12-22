@@ -75,11 +75,6 @@ jobs:
       - name: Set up Rust release tools
         if: ${{ !inputs.use_bundled_drivers }}
         run: |
-          cargo install cargo-make --version 0.37.24 --locked --debug
-          if ($LASTEXITCODE -ne 0) { throw 'cargo-make installation failed' }
-          cargo install rust-script --version 0.36.0 --locked --debug
-          if ($LASTEXITCODE -ne 0) { throw 'rust-script installation failed' }
-          # Keep rust-script linker output below the Windows path limit.
           rustup toolchain install 1.95.0 --profile minimal
           rustup default 1.95.0
           if ($LASTEXITCODE -ne 0) { throw 'Driver toolchain setup failed' }
@@ -141,26 +136,8 @@ jobs:
         if: ${{ !inputs.use_bundled_drivers }}
         working-directory: driver
         run: |
-          cargo make package-driver-flow --locked --profile release `
-              --target x86_64-pc-windows-msvc --workspace
-          if ($LASTEXITCODE -ne 0) {
-              throw "windows-drivers-rs packaging failed with exit code $LASTEXITCODE."
-          }
-
-          $outputRoot = Join-Path $env:GITHUB_WORKSPACE `
-              'driver\target\x86_64-pc-windows-msvc\release'
-          $installerRoot = Join-Path $env:GITHUB_WORKSPACE 'installer'
-          foreach ($driverName in @('com_tool', 'com_virtual')) {
-              $packageRoot = Join-Path $outputRoot "${driverName}_package"
-              foreach ($extension in @('sys', 'inf', 'cat')) {
-                  Copy-Item -LiteralPath `
-                      (Join-Path $packageRoot "$driverName.$extension") `
-                      -Destination $installerRoot -Force
-              }
-          }
-          Copy-Item -LiteralPath `
-              (Join-Path $outputRoot 'com_tool_package\WDRLocalTestCert.cer') `
-              -Destination $installerRoot -Force
+          & .\sign-test.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Driver build or test signing failed' }
 
       - name: Validate bundled driver catalogs
         if: inputs.use_bundled_drivers
