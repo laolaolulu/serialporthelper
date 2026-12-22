@@ -548,8 +548,35 @@ fn service_exists(service_name: &str) -> Result<bool> {
 
 // Windows generates the instance path independently of the INF hardware ID.
 fn virtual_bus_present() -> Result<bool> {
+    let ids = present_device_ids(SERVICE_NAME)?;
+    for id in ids.split(|c| *c == 0).take_while(|id| !id.is_empty()) {
+        let path = wide(&format!(
+            r"SYSTEM\CurrentControlSet\Enum\{}",
+            String::from_utf16_lossy(id)
+        ));
+        let mut hardware = vec![0u16; 4096];
+        let mut bytes = (hardware.len() * 2) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                path.as_ptr(),
+                wide("HardwareID").as_ptr(),
+                RRF_RT_REG_MULTI_SZ,
+                null_mut(),
+                hardware.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if status == ERROR_SUCCESS && matches_bus(&hardware[..bytes as usize / 2]) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn present_device_ids(service_name: &str) -> Result<Vec<u16>> {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
-    let service = wide(SERVICE_NAME);
+    let service = wide(service_name);
     let flags = CM_GETIDLIST_FILTER_SERVICE | CM_GETIDLIST_FILTER_PRESENT;
     for _ in 0..3 {
         let mut size = 0;
@@ -557,7 +584,7 @@ fn virtual_bus_present() -> Result<bool> {
         if status != CR_SUCCESS {
             return Err(Error::new(
                 ErrorKind::Native,
-                format!("Cannot size bus list: {status}"),
+                format!("Cannot size device list: {status}"),
             ));
         }
         let mut ids = vec![0u16; size as usize];
@@ -569,36 +596,14 @@ fn virtual_bus_present() -> Result<bool> {
         if status != CR_SUCCESS {
             return Err(Error::new(
                 ErrorKind::Native,
-                format!("Cannot enumerate buses: {status}"),
+                format!("Cannot enumerate devices: {status}"),
             ));
         }
-        for id in ids.split(|c| *c == 0).take_while(|id| !id.is_empty()) {
-            let path = wide(&format!(
-                r"SYSTEM\CurrentControlSet\Enum\{}",
-                String::from_utf16_lossy(id)
-            ));
-            let mut hardware = vec![0u16; 4096];
-            let mut bytes = (hardware.len() * 2) as u32;
-            let status = unsafe {
-                RegGetValueW(
-                    HKEY_LOCAL_MACHINE,
-                    path.as_ptr(),
-                    wide("HardwareID").as_ptr(),
-                    RRF_RT_REG_MULTI_SZ,
-                    null_mut(),
-                    hardware.as_mut_ptr().cast(),
-                    &mut bytes,
-                )
-            };
-            if status == ERROR_SUCCESS && matches_bus(&hardware[..bytes as usize / 2]) {
-                return Ok(true);
-            }
-        }
-        return Ok(false);
+        return Ok(ids);
     }
     Err(Error::new(
         ErrorKind::Native,
-        "Device list changed during bus detection",
+        "Device list changed during enumeration",
     ))
 }
 

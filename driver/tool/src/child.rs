@@ -159,6 +159,9 @@ pub unsafe extern "C" fn evt_child_create(
     // 局部变量 init：保存当前处理步骤所需的中间值。
     let mut init = child_init;
     // 局部变量 status：保存操作返回的状态码或结果。
+    if !com_monitor::lifetime::acquire() {
+        return wdk_sys::STATUS_DELETE_PENDING;
+    }
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceCreate,
@@ -168,6 +171,7 @@ pub unsafe extern "C" fn evt_child_create(
         )
     };
     if !nt_success(status) {
+        unsafe { com_monitor::lifetime::release() };
         record_child_failure(6, status);
         return status;
     }
@@ -965,6 +969,7 @@ extern "C" fn evt_child_cleanup(object: WDFOBJECT) {
         let context = crate::get_child_context(object);
         crate::registry::PORTS.clear((*context).port, (*context).instance_id);
     }
+    unsafe { com_monitor::lifetime::release() };
 }
 
 

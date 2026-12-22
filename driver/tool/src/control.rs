@@ -118,6 +118,7 @@ pub unsafe fn create(driver: WDFDRIVER) -> NTSTATUS {
         return status;
     }
     // 局部变量 link_buffer：保存当前处理的二进制数据或缓冲区。
+    unsafe { com_monitor::lifetime::register(device, true) };
     let link_buffer = com_support::wide_null(r"\DosDevices\com-virtual");
     // 局部变量 link：保存当前处理步骤所需的中间值。
     let mut link = com_support::unicode_string(&link_buffer);
@@ -386,12 +387,16 @@ unsafe fn ioctl_add(request: WDFREQUEST, input_size: usize, output_size: usize) 
     // 局部变量 description：保存当前处理步骤所需的中间值。
     let mut description = ChildIdentification::new(port, instance_id);
     // 局部变量 list：保存当前处理步骤所需的中间值。
-    let list = unsafe { crate::registry::PORTS.child_list() };
+    let Some(list) = (unsafe { crate::registry::PORTS.child_list() }) else {
+        unsafe { crate::registry::PORTS.clear(port, instance_id) };
+        complete(request, wdk_sys::STATUS_DEVICE_NOT_READY, 0);
+        return;
+    };
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfChildListAddOrUpdateChildDescriptionAsPresent,
-            list,
+            list.0,
             &mut description.header,
             null_mut(),
         )
@@ -551,13 +556,12 @@ unsafe fn rollback_add(port: u16, instance_id: u64) {
     // 局部变量 description：保存当前处理步骤所需的中间值。
     let mut description = ChildIdentification::new(port, instance_id);
     // 局部变量 list：保存当前处理步骤所需的中间值。
-    let list = unsafe { crate::registry::PORTS.child_list() };
-    if !list.is_null() {
+    if let Some(list) = unsafe { crate::registry::PORTS.child_list() } {
         unsafe {
             // 局部变量 _：保存当前处理步骤所需的中间值。
             let _ = call_unsafe_wdf_function_binding!(
                 WdfChildListUpdateChildDescriptionAsMissing,
-                list,
+                list.0,
                 &mut description.header,
             );
         }
@@ -587,12 +591,15 @@ unsafe fn ioctl_remove(request: WDFREQUEST, input_size: usize) {
     // 局部变量 description：保存当前处理步骤所需的中间值。
     let mut description = ChildIdentification::new(input.port, instance_id);
     // 局部变量 list：保存当前处理步骤所需的中间值。
-    let list = unsafe { crate::registry::PORTS.child_list() };
+    let Some(list) = (unsafe { crate::registry::PORTS.child_list() }) else {
+        complete(request, wdk_sys::STATUS_DEVICE_NOT_READY, 0);
+        return;
+    };
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfChildListUpdateChildDescriptionAsMissing,
-            list,
+            list.0,
             &mut description.header,
         )
     };

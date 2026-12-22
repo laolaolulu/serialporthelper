@@ -22,6 +22,17 @@ KMDF 内核驱动、驱动安装包，以及 .NET 和 Rust 两套用户态 SDK�
 
 - sdk初始化时会自动检测驱动是否安装，并自动安装
 
+## 重新编译驱动
+
+在项目根目录打开 PowerShell，执行以下命令即可编译两个 x64 驱动并完成测试签名。
+
+```powershell
+Set-Location .\driver
+cargo make sign-test
+```
+
+驱动包输出到项目根目录下的 `installer\`。构建不会自动更新系统中已安装的驱动。环境准备、清理缓存和常见错误见[驱动构建与打包](driver/README.md#构建与打包)。
+
 ## 项目结构
 
 仓库包含以下四个主要目录：

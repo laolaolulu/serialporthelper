@@ -251,16 +251,15 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
 
 // 函数 evt_self_managed_io_start：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
-    // 局部变量 status：保存操作返回的状态码或结果。
+    // Publish the requested COM name before the bus wakes create_port callers.
+    let port = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).port };
+    let name_status = unsafe { write_friendly_name(device, port) };
+    record_port_diagnostic("ComVirtualFriendlyNameStatus", name_status as u32);
+    // A display-name failure must not disable an otherwise usable serial port.
     let status = notify_bus_ready(device);
     record_port_diagnostic("ComVirtualStatus", status as u32);
     record_port_diagnostic("ComVirtualStage", 9);
     if nt_success(status) {
-        // 局部变量 port：保存当前对象的编号、位置或唯一标识。
-        let port = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).port };
-        // 局部变量 friendly_name_status：保存操作返回的状态码或结果。
-        let friendly_name_status = unsafe { write_friendly_name(device, port) };
-        record_port_diagnostic("ComVirtualFriendlyNameStatus", friendly_name_status as u32);
         println!("[com-virtual] COM{port} ready");
     }
     status
@@ -292,7 +291,7 @@ unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
             pdo,
             &DEVPKEY_DEVICE_FRIENDLY_NAME,
             0,
-            0,
+            wdk_sys::PLUGPLAY_PROPERTY_PERSISTENT,
             DEVPROP_TYPE_STRING,
             ((length + 1) * core::mem::size_of::<u16>()) as u32,
             friendly_name.as_mut_ptr().cast(),
@@ -645,8 +644,3 @@ fn serialcomm_value_name(port: u16) -> [u16; 32] {
     com_support::append_wide(&mut value, &port_name);
     value
 }
-
-
-
-
-

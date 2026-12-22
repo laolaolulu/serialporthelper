@@ -134,6 +134,93 @@ pub struct VirtualPorts {
 unsafe impl Send for VirtualPorts {}
 unsafe impl Sync for VirtualPorts {}
 
+fn matches_virtual_instance(id: &str, port: &str) -> bool {
+    let id = id.to_ascii_uppercase();
+    id.strip_prefix(r"COMVIRTUAL\PORT\")
+        .is_some_and(|tail| !tail.contains('\\') && tail.rsplit('&').next() == Some(port))
+}
+
+fn reconcile_label(port: u16) -> std::result::Result<(), String> {
+    use windows_sys::Win32::{Devices::DeviceAndDriverInstallation::*, System::Registry::*};
+    let name = format!("COM{port}");
+    let wait = unsafe { CMP_WaitNoPendingInstallEvents(3000) };
+    if wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT {
+        return Err(format!("PnP wait {wait}"));
+    }
+    let ids = crate::present_device_ids("com-virtual").map_err(|e| e.to_string())?;
+    for id in ids.split(|c| *c == 0).take_while(|id| !id.is_empty()) {
+        let path = String::from_utf16_lossy(id);
+        if !matches_virtual_instance(&path, &name) {
+            continue;
+        }
+        let key = format!(r"SYSTEM\CurrentControlSet\Enum\{path}");
+        let read = |suffix: &str, value: &str| {
+            let mut text = [0u16; 128];
+            let mut bytes = std::mem::size_of_val(&text) as u32;
+            let rc = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    wide(format!("{key}{suffix}")).as_ptr(),
+                    wide(value).as_ptr(),
+                    RRF_RT_REG_SZ,
+                    null_mut(),
+                    text.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            if rc != ERROR_SUCCESS {
+                return String::new();
+            }
+            String::from_utf16_lossy(
+                &text[..text.iter().position(|&c| c == 0).unwrap_or(text.len())],
+            )
+        };
+        if !read(r"\Device Parameters", "PortName").eq_ignore_ascii_case(&name) {
+            continue;
+        }
+        let label = format!("com-virtual ({name})");
+        if read("", "FriendlyName") == label {
+            return Ok(());
+        }
+        let mut node = 0;
+        let rc = unsafe { CM_Locate_DevNodeW(&mut node, wide(&path).as_ptr(), 0) };
+        if rc != CR_SUCCESS {
+            return Err(format!("locate {rc}"));
+        }
+        let data = wide(&label);
+        let rc = unsafe {
+            CM_Set_DevNode_Registry_PropertyW(
+                node,
+                CM_DRP_FRIENDLYNAME,
+                data.as_ptr().cast(),
+                (data.len() * 2) as u32,
+                0,
+            )
+        };
+        if rc != CR_SUCCESS {
+            return Err(format!("set FriendlyName CONFIGRET {rc}"));
+        }
+        if read("", "FriendlyName") != label {
+            return Err("label verification failed".into());
+        }
+        return Ok(());
+    }
+    Err("no matching present device and PortName".into())
+}
+
+#[test]
+fn label_matches_only_requested_virtual_port() {
+    assert!(matches_virtual_instance(
+        r"COMVIRTUAL\PORT\1&148c9851&1&COM20",
+        "COM20"
+    ));
+    assert!(!matches_virtual_instance(
+        r"COMVIRTUAL\PORT\1&148c9851&1&COM20",
+        "COM2"
+    ));
+    assert!(!matches_virtual_instance(r"USB\PORT\1&COM20", "COM20"));
+}
+
 impl VirtualPorts {
     // 函数 open：打开对应设备或系统资源并返回受管句柄。
     pub(crate) fn open(read_buffer_size: usize) -> Result<Self> {
@@ -164,8 +251,14 @@ impl VirtualPorts {
         // 局部变量 output：保存当前处理的二进制数据或缓冲区。
         let mut output = [0u8; 16];
         ioctl(self.handle, IOCTL_ADD_PORT, Some(&input), Some(&mut output))?;
+        let assigned = u16::from_le_bytes(output[0..2].try_into().unwrap());
+        // The Ports class installer can replace the label after the bus reports Ready.
+        // A cosmetic update must never turn a successful create into a leaked port.
+        if let Err(reason) = reconcile_label(assigned) {
+            eprintln!("Use COM{assigned}: could not synchronize the device label: {reason}");
+        }
         Ok(VirtualPortInfo {
-            port: u16::from_le_bytes(output[0..2].try_into().unwrap()),
+            port: assigned,
             state: parse_state(output[2])?,
             is_open: false,
             rx_queued: 0,

@@ -135,11 +135,7 @@ function Invoke-ElevatedSelf {
             -Verb RunAs -ArgumentList $Arguments -Wait -PassThru
         exit $Process.ExitCode
     } catch {
-        Write-Error "Failed to request administrator privileges: $($_.Exception.Message) (请求管理员权限失败。)"
-        if ($WaitForExit -and -not $NonInteractive) {
-            [void](Read-Host 'Press Enter to close this window. (按 Enter 键关闭此窗口。)')
-        }
-        exit 1
+        throw "Failed to request administrator privileges: $($_.Exception.Message)"
     }
 }
 
@@ -152,7 +148,7 @@ function Get-PortsUpperFilters {
 
 # 函数 Get-SuiteDevices：查询并返回对应状态或标识值。
 function Get-SuiteDevices {
-    return @(Get-PnpDevice -ErrorAction SilentlyContinue |
+    return @(Get-PnpDevice -ErrorAction Stop |
         Where-Object {
             $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
             $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
@@ -180,9 +176,9 @@ namespace SerialPortHelperUninstaller
         private const uint FileShareWrite = 2;
         private const uint OpenExisting = 3;
         private const uint IoctlQueryPorts =
-            (0x8338u << 16) | (1u << 14) | (0x804u << 2);
+            (0x8338u << 16) | (1u << 14) | (0x803u << 2);
         private const uint IoctlRemovePort =
-            (0x8338u << 16) | (2u << 14) | (0x803u << 2);
+            (0x8338u << 16) | (2u << 14) | (0x802u << 2);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode,
             SetLastError = true)]
@@ -308,14 +304,17 @@ function Remove-PnpDevices {
         Write-Host "Removing $($Device.InstanceId)... (正在删除 $($Device.InstanceId)...)"
         # 变量 $Output：保存当前处理的二进制数据或缓冲区。
         $Output = & pnputil.exe /remove-device $Device.InstanceId /subtree 2>&1
+        $code = $LASTEXITCODE
         $Output | ForEach-Object { Write-Host $_ }
         # 变量 $OutputText：保存名称、路径或文本配置值。
         $OutputText = $Output | Out-String
-        if ($LASTEXITCODE -ne 0 -or
-            $OutputText -match 'reboot is needed|pending system reboot') {
+        if ($code -eq 3010 -or
+            $OutputText -match 'reboot is needed|pending system reboot|需要重新启动系统|需要重启系统') {
             Write-Warning "Could not completely remove $($Device.InstanceId); a restart may be required. (无法完全删除 $($Device.InstanceId)，可能需要重启。)"
             # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
             $PendingRestart = $true
+        } elseif ($code -ne 0) {
+            throw "PnPUtil 移除 $($Device.InstanceId) 失败，错误码 $code。"
         }
     }
     return $PendingRestart
@@ -328,7 +327,7 @@ function Remove-DriverStorePackages {
     # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
     $PendingRestart = $false
     # 变量 $Drivers：保存当前处理步骤所需的中间值。
-    $Drivers = @(Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
+    $Drivers = @(Get-WindowsDriver -Online -ErrorAction Stop |
         Where-Object {
             # 变量 $Original：保存当前处理步骤所需的中间值。
             $Original = [IO.Path]::GetFileName($_.OriginalFileName)
@@ -337,15 +336,18 @@ function Remove-DriverStorePackages {
     foreach ($Driver in $Drivers) {
         Write-Host "Removing Driver Store package $($Driver.Driver)... (正在删除驱动仓库包 $($Driver.Driver)...)"
         # 变量 $Output：保存当前处理的二进制数据或缓冲区。
-        $Output = & pnputil.exe /delete-driver $Driver.Driver /uninstall /force 2>&1
+        $Output = & pnputil.exe /delete-driver $Driver.Driver /uninstall 2>&1
+        $code = $LASTEXITCODE
         $Output | ForEach-Object { Write-Host $_ }
         # 变量 $OutputText：保存名称、路径或文本配置值。
         $OutputText = $Output | Out-String
-        if ($LASTEXITCODE -ne 0 -or
-            $OutputText -match 'reboot is needed|pending system reboot') {
+        if ($code -eq 3010 -or
+            $OutputText -match 'reboot is needed|pending system reboot|需要重新启动系统|需要重启系统') {
             Write-Warning "Could not completely remove Driver Store package $($Driver.Driver); a restart may be required. (无法完全删除驱动仓库包 $($Driver.Driver)，可能需要重启。)"
             # 变量 $PendingRestart：保存当前处理步骤所需的中间值。
             $PendingRestart = $true
+        } elseif ($code -ne 0) {
+            throw "PnPUtil 移除 $($Driver.Driver) 失败，错误码 $code。"
         }
     }
     return $PendingRestart
@@ -355,34 +357,74 @@ function Remove-DriverStorePackages {
 function Remove-ServiceEntry {
     param([Parameter(Mandatory = $true)][string]$Name)
 
-    if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name")) {
-        return $false
-    }
-
+    # SCM owns the service key. Never remove it while a driver is unloading.
     & sc.exe query $Name 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 1060) {
-        Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name" `
-            -Recurse -Force -ErrorAction SilentlyContinue
-        return (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name")
+    $state = $LASTEXITCODE
+    if ($state -eq 1060) { return $false }
+    if ($state -notin 0,1072) { throw "查询服务 $Name 失败，SC 错误码 $state。" }
+
+    $stopCode = 0
+    if ($state -eq 0) {
+        & sc.exe stop $Name 2>&1 | Out-Null
+        $stopCode = $LASTEXITCODE
+        if ($stopCode -eq 1060) { return $false }
+        & sc.exe delete $Name 2>&1 | Out-Null
+        $deleteCode = $LASTEXITCODE
+        if ($deleteCode -eq 1060) { return $false }
+        if ($deleteCode -notin 0,1072) {
+            throw "删除服务 $Name 失败，SC 错误码 $deleteCode。"
+        }
     }
 
-    Write-Host "Stopping and deleting service $Name... (正在停止并删除服务 $Name...)"
-    & sc.exe stop $Name 2>&1 | Out-Null
-    & sc.exe delete $Name 2>&1 | Out-Null
-    # 变量 $DeleteExit：保存当前处理步骤所需的中间值。
-    $DeleteExit = $LASTEXITCODE
-    # 变量 $Deadline：保存超时或时间边界。
-    $Deadline = (Get-Date).AddSeconds(5)
-    while ((Get-Date) -lt $Deadline -and
-        (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name")) {
-        Start-Sleep -Milliseconds 100
+    Write-Host "等待 $Name 释放，若有串口调试程序正在运行，请关闭它。"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        & sc.exe query $Name 2>&1 | Out-Null
+        $state = $LASTEXITCODE
+        if ($state -eq 1060) { return $false }
+        if ($state -notin 0,1072) { throw "复查服务 $Name 失败，SC 错误码 $state。" }
+        if ($timer.ElapsedMilliseconds -ge 15000) { break }
+        Start-Sleep -Milliseconds 500
+    } while ($true)
+    Write-Warning "$Name 仍待删除（停止返回码 $stopCode，查询返回码 $state）。"
+    return $true
+}
+
+function Update-DetachedPorts {
+    try {
+        $ports = @(Get-PnpDevice -Class Ports -PresentOnly -ErrorAction Stop)
+    } catch {
+        if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $false }
+        throw
     }
-    if ($DeleteExit -ne 0 -or
-        (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name")) {
-        Write-Warning "$Name is still present or pending deletion. ($Name 仍然存在或正等待删除。)"
-        return $true
+    $pending = $false
+    foreach ($port in $ports) {
+        $id = $port.InstanceId
+        if ($port.ConfigManagerErrorCode -eq 14) { $pending = $true; continue }
+        if ($port.Status -ne 'OK') { continue }
+        try {
+            $stack = (Get-PnpDeviceProperty -InstanceId $id -KeyName DEVPKEY_Device_Stack -ErrorAction Stop).Data
+            if (-not $stack) { throw '驱动栈为空' }
+            if ($stack -notcontains "\Driver\$ToolService" -and
+                $stack -notcontains "\Driver\$LegacyMonitorService") { continue }
+            if (-not $RestartPorts) {
+                Write-Warning "$id 仍挂载监控驱动，请重新插拔设备或使用 -RestartPorts。"
+                continue
+            }
+            Write-Warning "正在刷新 $id，当前串口连接可能中断。"
+            $result = & pnputil.exe /restart-device $id 2>&1
+            $code = $LASTEXITCODE
+            $result | ForEach-Object { Write-Host $_ }
+            if ($code -eq 3010 -or ($result -join ' ') -match 'reboot is needed|pending system reboot|需要重新启动系统|需要重启系统') {
+                $pending = $true
+            } elseif ($code -ne 0) {
+                Write-Warning "$id 刷新失败（$code），请关闭占用串口的应用。"
+            }
+        } catch {
+            Write-Warning "无法刷新 $id，稍后将复查服务状态。$($_.Exception.Message)"
+        }
     }
-    return $false
+    return $pending
 }
 
 # 函数 Release-OwnedComDbClaims：释放持有的句柄、内存或同步资源。
@@ -453,6 +495,24 @@ namespace SerialPortHelperUninstaller
     }
 }
 
+trap {
+    $Failure = $_
+    $ErrorActionPreference = 'Continue'
+    $Details = "Uninstall failed: $($Failure.Exception.Message)`r`n$($Failure.InvocationInfo.PositionMessage)`r`n$($Failure.ScriptStackTrace)"
+    Write-Error -Message $Details -ErrorAction Continue
+    if (-not $NonInteractive) {
+        try {
+            $Log = Join-Path ([IO.Path]::GetTempPath()) ("serialport-uninstall-{0:yyyyMMdd-HHmmss}-{1}.log" -f (Get-Date), $PID)
+            Set-Content -LiteralPath $Log -Value $Details -Encoding UTF8 -ErrorAction Stop
+            Write-Host "Error log: $Log"
+        } catch {
+            Write-Warning "Cannot save error log: $($_.Exception.Message)"
+        }
+        [void](Read-Host 'Press Enter to close this window.')
+    }
+    exit 1
+}
+
 Set-ChineseConsoleFont
 
 if (-not (Test-Administrator)) {
@@ -464,7 +524,8 @@ Write-Host 'Uninstalling the laolaolulu.serialport driver suite... (正在卸载
 # 取消等待中的手动安装，避免卸载后下次登录又重新安装。
 if (-not $NonInteractive) {
     $resumeKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
-    if (Get-ItemPropertyValue -LiteralPath $resumeKey -Name SerialPortHelperResume -ErrorAction SilentlyContinue) {
+    if ((Test-Path -LiteralPath $resumeKey) -and
+        ((Get-Item -LiteralPath $resumeKey).GetValueNames() -contains 'SerialPortHelperResume')) {
         Remove-ItemProperty -LiteralPath $resumeKey -Name SerialPortHelperResume
         Write-Host '已取消重启后继续安装。'
     }
@@ -484,8 +545,7 @@ $HadMonitorState = $HadMonitorState -or [bool](Get-PortsUpperFilters |
     })
 
 if (Remove-ConfiguredVirtualPorts) {
-    # 变量 $RestartRequired：记录对应条件或生命周期状态。
-    $RestartRequired = $true
+    Write-Warning '控制接口清理未完成，将通过 PnP 移除设备并复查。'
 }
 
 # 变量 $AllDevices：保存当前处理步骤所需的中间值。
@@ -527,18 +587,7 @@ if ($Remaining.Count -eq 0) {
         -Type MultiString -Value $Remaining
 }
 
-if ($RestartPorts -and $HadMonitorState) {
-    Write-Warning 'Restarting all Ports-class devices; serial connections will be interrupted. (正在重启所有端口类设备，串口连接将暂时中断。)'
-    # 变量 $RefreshOutput：保存当前处理的二进制数据或缓冲区。
-    $RefreshOutput = & (Join-Path $PSScriptRoot 'restart-ports.ps1') 2>&1
-    $RefreshOutput | ForEach-Object { Write-Host $_ }
-    if (($RefreshOutput | Out-String) -match
-        'needs a restart|pending system reboot') {
-        # 变量 $RestartRequired：记录对应条件或生命周期状态。
-        $RestartRequired = $true
-    }
-} elseif ($HadMonitorState) {
-    # 变量 $RestartRequired：记录对应条件或生命周期状态。
+if ($HadMonitorState -and (Update-DetachedPorts)) {
     $RestartRequired = $true
 }
 
@@ -561,7 +610,7 @@ foreach ($Service in @(
 
 Release-OwnedComDbClaims
 
-if ((Get-SuiteDevices).Count -ne 0) {
+if (@(Get-SuiteDevices).Count -ne 0) {
     Write-Warning 'Some virtual COM devices are still pending removal. (部分虚拟 COM 设备仍在等待删除。)'
     # 变量 $RestartRequired：记录对应条件或生命周期状态。
     $RestartRequired = $true
@@ -621,6 +670,7 @@ if ($RestartRequired) {
 
 # 自动重装和安装失败回滚也调用此脚本，不能修改启动配置。
 if (-not $NonInteractive) {
+    $SkipRestartPrompt = $false
     try {
         if (Test-CurrentBootTestSigning) {
             Write-Warning 'Windows 当前处于测试签名模式。关闭后，其他依赖测试签名的驱动可能无法加载。'
@@ -633,14 +683,15 @@ if (-not $NonInteractive) {
                 $ExitCode = 3010
                 Write-Host '已设置关闭测试签名。请保存工作，重启 Windows 后将恢复正常模式。'
             } else {
-                Write-Host '未更改测试签名设置。'
+                $SkipRestartPrompt = $true
+                Write-Host '保留测试签名设置，不立即重启。'
             }
         }
     } catch {
         Write-Warning "无法确认或关闭测试签名，请检查系统启动配置。$($_.Exception.Message)"
         $ExitCode = 1
     }
-    if ($ExitCode -eq 3010 -and (Read-Host '是否现在重启 Windows？选 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+    if (-not $SkipRestartPrompt -and $ExitCode -eq 3010 -and (Read-Host '是否现在重启 Windows？选 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
         try {
             Restart-Computer -ErrorAction Stop
             exit 3010

@@ -119,6 +119,42 @@ function Wait-ForInstallerExit {
 # 函数 Complete-Installer：完成挂起操作并回传状态和结果长度。
 
 # SDK 退出时会删除临时目录，续装仅使用管理员目录中的安装文件。
+function Get-SystemDriveEncryptionState {
+    $drive = $env:SystemDrive
+    if ($drive -notmatch '^[A-Za-z]:$') { return 'Unknown' }
+    try {
+        $volume = Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' `
+            -ClassName Win32_EncryptableVolume -Filter "DriveLetter='$drive'" -ErrorAction Stop
+        if ($volume) {
+            $status = Invoke-CimMethod -InputObject $volume -MethodName GetConversionStatus -ErrorAction Stop
+            if ($status.ReturnValue -eq 0) {
+                if ($status.ConversionStatus -eq 0) { return 'Decrypted' }
+                if ($status.ConversionStatus -in 1,2,3,4,5) { return 'Encrypted' }
+            }
+        }
+    } catch {
+        # Some Windows installations only expose the BitLocker cmdlet.
+    }
+    try {
+        $volume = Get-BitLockerVolume -MountPoint $drive -ErrorAction Stop
+        if ($volume.VolumeStatus -eq 'FullyDecrypted') { return 'Decrypted' }
+        if ($volume.VolumeStatus -in 'FullyEncrypted','EncryptionInProgress','DecryptionInProgress','EncryptionPaused','DecryptionPaused') {
+            return 'Encrypted'
+        }
+    } catch {
+        # Never infer a decrypted volume from missing permissions or tools.
+    }
+    return 'Unknown'
+}
+
+function Show-SystemDriveReminder {
+    switch (Get-SystemDriveEncryptionState) {
+        'Decrypted' { return }
+        'Encrypted' { Write-Warning '系统盘已加密或正在加解密。请先确认已备份 BitLocker 恢复密钥，重启时可能需要输入。' }
+        default { Write-Warning '无法确认系统盘的 BitLocker 状态。如已启用加密，请先确认已备份恢复密钥。' }
+    }
+}
+
 function Register-DriverResume {
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
     $name = 'SerialPortHelperResume'
@@ -129,7 +165,8 @@ function Register-DriverResume {
     $stage = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ('SerialPortHelper-' + [guid]::NewGuid().ToString('N'))
     $entry = Join-Path $stage 'install.ps1'
     $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $cmd = '"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -ResumeInstall -WaitForExit -RestartPorts' -f $shell,$entry
+    $cmd = '"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -ResumeInstall -WaitForExit' -f $shell,$entry
+    if ($RestartPorts) { $cmd += ' -RestartPorts' }
     if ($ForceReinstall) { $cmd += ' -ForceReinstall' }
     if ($cmd.Length -gt 260) { throw '续装路径过长，未修改启动项。' }
     New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
@@ -286,16 +323,17 @@ function Test-MonitorComplete {
 
 # 函数 Test-VirtualComplete：检查输入或当前状态是否满足约束。
 function Test-VirtualComplete {
+    param([switch]$AllowPendingRestart)
     # 变量 $BusService：保存对应的系统资源或同步对象句柄。
     $BusService = [bool](Get-CimInstance Win32_SystemDriver `
         -Filter "Name='$ToolService'" -ErrorAction SilentlyContinue)
     # 变量 $RootDevice：保存对应的系统资源或同步对象句柄。
-    $RootDevice = Get-PnpDevice -ErrorAction SilentlyContinue |
+    $RootDevice = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
         Where-Object {
             ($_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
              $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
              $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*') -and
-            $_.Status -eq 'OK'
+            ($_.Status -eq 'OK' -or ($AllowPendingRestart -and $_.ConfigManagerErrorCode -eq 14))
         } |
         Select-Object -First 1
     # 变量 $PortPackage：保存当前处理步骤所需的中间值。
@@ -567,6 +605,58 @@ namespace SerialPortHelperInstaller
     return [SerialPortHelperInstaller.VirtualSetup]::Create()
 }
 
+function Update-MonitorPorts {
+    try {
+        $ports = @(Get-PnpDevice -Class Ports -PresentOnly -ErrorAction Stop)
+    } catch {
+        if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $false }
+        Write-Warning "无法枚举串口，未验证监控驱动是否已挂载。$($_.Exception.Message)"
+        return $false
+    }
+    $pending = $false
+    foreach ($port in $ports) {
+        $id = $port.InstanceId
+        if (-not $id) { continue }
+        # CM_PROB_NEED_RESTART. Ignore disabled and otherwise inactive devices.
+        if ($port.ConfigManagerErrorCode -eq 14) { $pending = $true; continue }
+        if ($port.Status -ne 'OK') { continue }
+        try {
+            if (-not $RestartPorts) {
+                $stack = (Get-PnpDeviceProperty -InstanceId $id -KeyName DEVPKEY_Device_Stack -ErrorAction Stop).Data
+                if (-not $stack) { throw '未获取到设备驱动栈。' }
+                if ($stack -contains "\Driver\$ToolService") { continue }
+            }
+            # Ask PnP for a normal restart. Never force a vetoed device to stop.
+            Write-Host "正在刷新端口 $id ($($port.FriendlyName))"
+            $output = & pnputil.exe /restart-device $id 2>&1
+            $code = $LASTEXITCODE
+            $output | ForEach-Object { Write-Host $_ }
+            if ($code -eq 3010 -or ($output -join ' ') -match 'system reboot is needed|pending system reboot|需要重新启动系统|需要重启系统') {
+                $pending = $true
+                continue
+            }
+            $current = Get-PnpDevice -InstanceId $id -PresentOnly -ErrorAction Stop
+            if ($current.ConfigManagerErrorCode -eq 14) { $pending = $true; continue }
+            if ($code -ne 0) { throw "PnPUtil 返回 $code。" }
+            $stack = (Get-PnpDeviceProperty -InstanceId $id -KeyName DEVPKEY_Device_Stack -ErrorAction Stop).Data
+            if ($stack -notcontains "\Driver\$ToolService") { throw '监控驱动尚未挂载。' }
+        } catch {
+            Write-Warning "端口 $id 刷新未确认。$($_.Exception.Message) 请关闭占用串口的程序后重新运行安装脚本，或重新插拔设备。"
+        }
+    }
+    return $pending
+}
+
+function Complete-DriverInstallation {
+    param([bool]$Pending)
+    if (-not $Pending) { $Pending = Update-MonitorPorts }
+    if ($Pending) {
+        Write-Warning 'Windows 要求重启以完成驱动或端口设备更新。'
+        Complete-Installer -ExitCode 3010
+    }
+    Complete-Installer -ExitCode 0
+}
+
 # 函数 Invoke-FullUninstall：封装对应处理步骤，并集中管理其状态与错误边界。
 function Invoke-FullUninstall {
     # 变量 $Arguments：保存当前处理步骤所需的中间值。
@@ -576,7 +666,7 @@ function Invoke-FullUninstall {
         '-File', (Join-Path $ScriptDirectory 'uninstall.ps1'),
         '-RestartPorts', '-NonInteractive'
     )
-    & powershell.exe @Arguments
+    & powershell.exe @Arguments | ForEach-Object { Write-Host $_ }
     return $LASTEXITCODE
 }
 
@@ -668,7 +758,8 @@ if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {
         Complete-Installer -ExitCode 3011
     }
 
-    Write-Host '启用测试签名会放宽系统驱动签名限制，仅建议用于测试设备。请先保存工作并备份 BitLocker 恢复密钥。'
+    Write-Host '启用测试签名会放宽系统驱动签名限制，仅建议用于测试设备。请先保存工作。'
+    Show-SystemDriveReminder
     Write-Host '同意后将暂存安装包，下次重启并使用管理员账户登录时自动继续安装，可能需要确认管理员授权。'
     if ((Read-Host '是否启用测试签名并安排重启后继续安装？[y/N]') -notmatch '^(y|yes)$') {
         Complete-Installer -ExitCode 1223
@@ -687,7 +778,7 @@ if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {
 $SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
 if ($SuiteComplete -and -not $ForceReinstall) {
     Write-Host 'The complete com-tool driver suite is already installed. (完整的 com-tool 驱动套件已经安装。)'
-    Complete-Installer -ExitCode 0
+    Complete-DriverInstallation -Pending $false
 }
 
 Write-Host 'Installing the laolaolulu.serialport driver suite... (正在安装 laolaolulu.serialport 驱动套件...)'
@@ -728,13 +819,15 @@ $RebootRequired = $false
 try {
     Write-Host 'Staging the com-virtual port package... (正在暂存 com-virtual 端口驱动包...)'
     & pnputil.exe /add-driver $VirtualInf
-    if ($LASTEXITCODE -ne 0) {
+    if ($LASTEXITCODE -eq 3010) { $RebootRequired = $true }
+    elseif ($LASTEXITCODE -ne 0) {
         throw "Could not stage com_virtual.inf (exit $LASTEXITCODE). (无法暂存 com_virtual.inf。)"
     }
 
     Write-Host 'Staging the com-tool bus package... (正在暂存 com-tool 总线驱动包...)'
     & pnputil.exe /add-driver $ToolInf
-    if ($LASTEXITCODE -ne 0) {
+    if ($LASTEXITCODE -eq 3010) { $RebootRequired = $true }
+    elseif ($LASTEXITCODE -ne 0) {
         throw "Could not stage com_tool.inf (exit $LASTEXITCODE). (无法暂存 com_tool.inf。)"
     }
 
@@ -744,7 +837,8 @@ try {
         $RebootRequired = $true
     }
     & pnputil.exe /add-driver $ToolInf /install
-    if ($LASTEXITCODE -ne 0) {
+    if ($LASTEXITCODE -eq 3010) { $RebootRequired = $true }
+    elseif ($LASTEXITCODE -ne 0) {
         throw "Could not bind com_tool.inf to the root device (exit $LASTEXITCODE). (无法将 com_tool.inf 绑定到根设备。)"
     }
     Set-KmdfServiceBinding
@@ -753,7 +847,11 @@ try {
         throw 'com-tool installation did not produce a complete service/filter state. (com-tool 安装后未形成完整的服务和筛选器状态。)'
     }
     if (-not (Test-VirtualComplete)) {
-        throw 'com-tool virtual bus installation did not produce a complete device/service state. (com-tool 虚拟总线安装后未形成完整的设备和服务状态。)'
+        if (Test-VirtualComplete -AllowPendingRestart) {
+            $RebootRequired = $true
+        } else {
+            throw 'com-tool virtual bus installation did not produce a complete device/service state. (com-tool 虚拟总线安装后未形成完整的设备和服务状态。)'
+        }
     }
 }
 catch {
@@ -777,17 +875,5 @@ catch {
     throw "$($OriginalError.Exception.Message) $RollbackText (安装回滚处理结束。)"
 }
 
-if ($RestartPorts) {
-    Write-Warning 'Restarting all Ports-class devices; serial connections will be interrupted. (正在重启所有端口类设备，串口连接将暂时中断。)'
-    & (Join-Path $ScriptDirectory 'restart-ports.ps1')
-} else {
-    # 变量 $RebootRequired：记录对应条件或生命周期状态。
-    $RebootRequired = $true
-}
-
-Write-Host 'com-tool driver suite installation completed. (com-tool 驱动套件安装完成。)'
-if ($RebootRequired) {
-    Write-Warning 'Restart Windows to finish attaching the monitor to existing serial ports. (请重启 Windows，以完成监控驱动与现有串口的连接。)'
-    Complete-Installer -ExitCode 3010
-}
-Complete-Installer -ExitCode 0
+if (-not $RebootRequired) { Write-Host '驱动套件安装完成。' }
+Complete-DriverInstallation -Pending $RebootRequired

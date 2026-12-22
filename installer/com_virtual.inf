@@ -1,3 +1,5 @@
+; 文件职责：定义 com_virtual.inx 对应驱动包的设备匹配、服务、文件复制和注册表安装规则。
+
 ; com-virtual KMDF Ports-class presentation driver for com-tool.
 
 [Version]
@@ -5,7 +7,7 @@ Signature   = "$WINDOWS NT$"
 Class       = Ports
 ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
-DriverVer = 07/30/2026,15.4.9.261
+DriverVer = 12/20/2026,19.28.1.625
 CatalogFile = com_virtual.cat
 PnpLockDown = 1
 
@@ -60,4 +62,3 @@ ManufacturerName = "laolaolulu"
 DiskName         = "com-tool virtual-port installation media"
 PortDeviceName   = "com-virtual"
 PortServiceName  = "com-virtual KMDF serial port"
-

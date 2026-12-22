@@ -99,12 +99,20 @@ impl PortRegistry {
 
     /// 返回当前总线动态子列表句柄。
     // 函数 child_list：封装对应处理步骤，并集中管理其状态与错误边界。
-    pub unsafe fn child_list(&self) -> WDFCHILDLIST {
+    pub unsafe fn child_list(&self) -> Option<ChildListRef> {
         unsafe { self.acquire() };
         // 局部变量 list：保存当前处理步骤所需的中间值。
         let list = unsafe { (*self.0.get()).child_list };
+        // Pin under the same lock used to detach the list during bus cleanup.
+        if !list.is_null() {
+            unsafe {
+                call_unsafe_wdf_function_binding!(
+                    WdfObjectReferenceActual, list.cast(), null_mut(), 0, core::ptr::null(),
+                )
+            };
+        }
         unsafe { self.release() };
-        list
+        (!list.is_null()).then(|| ChildListRef(list))
     }
 
     /// 预留指定端口；`requested == 0` 时选择第一个空闲端口。
@@ -359,5 +367,17 @@ unsafe fn port_link_in_use(port: u16) -> bool {
         true
     } else {
         status != STATUS_OBJECT_NAME_NOT_FOUND && status != STATUS_OBJECT_PATH_NOT_FOUND
+    }
+}
+
+pub struct ChildListRef(pub WDFCHILDLIST);
+
+impl Drop for ChildListRef {
+    fn drop(&mut self) {
+        unsafe {
+            call_unsafe_wdf_function_binding!(
+                WdfObjectDereferenceActual, self.0.cast(), null_mut(), 0, core::ptr::null(),
+            )
+        };
     }
 }

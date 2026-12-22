@@ -2,6 +2,21 @@
 
 # 查找指定名称和架构的最新 WDK 工具。
 # 函数 Find-WdkTool：查询并返回对应状态或标识值。
+# Also support the per-user NuGet packages without changing the machine PATH.
+$Packages = Join-Path $env:USERPROFILE '.nuget\wdk-packages'
+if (Test-Path $Packages) {
+    if (!$env:LIBCLANG_PATH) {
+        $Clang = Get-Item "$Packages\libclang.runtime.win-x64.*\runtimes\win-x64\native\libclang.dll" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+        if ($Clang) { $env:LIBCLANG_PATH = $Clang.DirectoryName }
+    }
+    if (!$env:WDKContentRoot) {
+        $Kit = Get-Item "$Packages\Microsoft.Windows.WDK.x64.10.0.26100.*\c" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+        if ($Kit) { $env:WDKContentRoot = $Kit.FullName }
+    }
+}
+
 function Find-WdkTool {
     param(
         [Parameter(Mandatory)]
@@ -12,7 +27,9 @@ function Find-WdkTool {
     # 变量 $WindowsKits：保存当前处理步骤所需的中间值。
     $WindowsKits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
     # 变量 $Tool：保存当前处理步骤所需的中间值。
-    $Tool = Get-ChildItem -Path $WindowsKits -Recurse -Filter $Name -File |
+    $Roots = @($WindowsKits)
+    if ($env:WDKContentRoot) { $Roots += $env:WDKContentRoot }
+    $Tool = Get-ChildItem -Path $Roots -Recurse -Filter $Name -File |
         Where-Object { $_.Directory.Name -in $Architecture } |
         Sort-Object FullName -Descending |
         Select-Object -First 1 -ExpandProperty FullName

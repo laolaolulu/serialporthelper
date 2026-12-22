@@ -75,7 +75,7 @@ pub unsafe extern "system" fn driver_entry(
     };
     // 局部变量 attributes：保存当前处理步骤所需的中间值。
     let mut attributes = ObjectAttributes::new(null_mut());
-    attributes.evt_cleanup_callback = Some(com_monitor_core::evt_driver_cleanup);
+    attributes.evt_cleanup_callback = Some(com_monitor::evt_driver_cleanup);
     // 局部变量 driver_handle：保存对应的系统资源或同步对象句柄。
     let mut driver_handle: WDFDRIVER = null_mut();
     // 局部变量 status：保存操作返回的状态码或结果。
@@ -93,24 +93,29 @@ pub unsafe extern "system" fn driver_entry(
         return status;
     }
     // 局部变量 status：保存操作返回的状态码或结果。
-    let status = unsafe { com_monitor_core::initialize(driver_handle, registry_path) };
+    let status = unsafe { com_monitor::initialize(driver_handle, registry_path) };
     if !nt_success(status) {
+        unsafe { com_monitor::lifetime::delete_controls() };
         return status;
     }
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { registry::PORTS.initialize() };
     if !nt_success(status) {
+        unsafe { com_monitor::lifetime::delete_controls() };
         return status;
     }
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { outbound::OUTBOUND.initialize() };
     if !nt_success(status) {
+        unsafe { com_monitor::lifetime::delete_controls() };
         return status;
     }
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { control::create(driver_handle) };
     if nt_success(status) {
         println!("[com-tool/virtual] control device ready; port list is empty");
+    } else {
+        unsafe { com_monitor::lifetime::delete_controls() };
     }
     status
 }
@@ -129,7 +134,7 @@ extern "C" fn evt_driver_device_add(
     if use_bus {
         evt_bus_device_add(driver, device_init)
     } else {
-        com_monitor_core::evt_driver_device_add(driver, device_init)
+        com_monitor::evt_driver_device_add(driver, device_init)
     }
 }
 
@@ -306,9 +311,13 @@ extern "C" fn evt_bus_device_add(
     }
     // 局部变量 attributes：保存当前处理步骤所需的中间值。
     let mut attributes = ObjectAttributes::new(null_mut());
+    attributes.evt_cleanup_callback = Some(evt_bus_cleanup);
     // 局部变量 device：保存对应的系统资源或同步对象句柄。
     let mut device: WDFDEVICE = null_mut();
     // 局部变量 status：保存操作返回的状态码或结果。
+    if !com_monitor::lifetime::acquire() {
+        return wdk_sys::STATUS_DELETE_PENDING;
+    }
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceCreate,
@@ -318,6 +327,7 @@ extern "C" fn evt_bus_device_add(
         )
     };
     if !nt_success(status) {
+        unsafe { com_monitor::lifetime::release() };
         record_bus_diagnostic("ComToolBusCreateStatus", status as u32);
         return status;
     }
@@ -352,3 +362,10 @@ pub(crate) fn record_bus_diagnostic(name: &str, value: u32) {
 
 // 函数 complete：完成挂起操作并回传状态和结果长度。
 pub(crate) use com_support::complete_request as complete;
+
+extern "C" fn evt_bus_cleanup(_object: wdk_sys::WDFOBJECT) {
+    unsafe {
+        registry::PORTS.set_child_list(null_mut());
+        com_monitor::lifetime::release();
+    }
+}

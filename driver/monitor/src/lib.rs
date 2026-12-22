@@ -8,6 +8,7 @@
 #![no_std]
 
 mod control;
+pub mod lifetime;
 mod device;
 mod io;
 mod ring;

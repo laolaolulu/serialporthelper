@@ -68,6 +68,9 @@ pub(crate) extern "C" fn evt_driver_device_add(
     let mut device: WDFDEVICE = core::ptr::null_mut();
     // SAFETY: device_init is uniquely owned by this callback.
     // 局部变量 status：保存操作返回的状态码或结果。
+    if !crate::lifetime::acquire() {
+        return wdk_sys::STATUS_DELETE_PENDING;
+    }
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfDeviceCreate,
@@ -77,6 +80,7 @@ pub(crate) extern "C" fn evt_driver_device_add(
         )
     };
     if !nt_success(status) {
+        unsafe { crate::lifetime::release() };
         return status;
     }
 
@@ -115,6 +119,7 @@ extern "C" fn evt_filter_device_cleanup(object: WDFOBJECT) {
             EVENT_RING.update_presence(old, false);
         }
     }
+    unsafe { crate::lifetime::release() };
 }
 
 // 函数 refresh_port_identity：封装对应处理步骤，并集中管理其状态与错误边界。

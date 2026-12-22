@@ -111,6 +111,7 @@ pub unsafe fn create(driver: WDFDRIVER, registry_path: PCUNICODE_STRING) -> NTST
     }
 
     // 局部变量 link_text：保存名称、路径或文本配置值。
+    unsafe { crate::lifetime::register(device, false) };
     let link_text = com_support::wide_null(r"\DosDevices\com-monitor");
     // 局部变量 link：保存当前处理步骤所需的中间值。
     let mut link = com_support::unicode_string(&link_text);

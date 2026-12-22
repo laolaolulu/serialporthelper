@@ -35,14 +35,38 @@ Windows 10 1903+ x64 驱动：
 
 ## 构建与打包
 
-要求 Rust MSVC、LLVM、Visual Studio Build Tools、版本完全匹配的 Windows SDK/WDK
-和 `x86_64-pc-windows-msvc` target。构建脚本不会混用不同版本的头文件：
+本地构建需要 Rust MSVC、`x86_64-pc-windows-msvc` 目标、LLVM、Visual Studio Build Tools 和版本匹配的 Windows SDK 与 WDK。若尚未安装 `cargo-make`，先运行 `cargo install cargo-make`。
+
+### 编译并测试签名
+
+在项目根目录打开 PowerShell。日常修改后只需运行一次 `sign-test`，它会自动构建两个驱动、打包并签名。
 
 ```powershell
-cargo make driver-check
-cargo make driver-package
+Set-Location .\driver
 cargo make sign-test
 ```
+
+如需清除旧的编译缓存后完整重建，在 `driver\` 目录执行以下命令。
+
+```powershell
+cargo clean
+cargo make sign-test
+```
+
+| 在 `driver\` 目录执行的命令 | 用途 |
+| --- | --- |
+| `cargo make driver-check` | 检查代码，不生成驱动包 |
+| `cargo make driver-package` | 编译并生成未签名的驱动包 |
+| `cargo make sign-test` | 编译并生成已测试签名的驱动包 |
+
+如果出现 `libclang.dll was not found`，请确认已安装 LLVM。若安装在自定义位置，将下方路径改为包含 `libclang.dll` 的目录，再在同一 PowerShell 窗口重试。
+
+```powershell
+$env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+Test-Path "$env:LIBCLANG_PATH\libclang.dll"
+```
+
+### GitHub Release 构建
 
 GitHub Release 与 `windows-drivers-rs` 官方 CI 一致，通过 NuGet 获取匹配的 WDK/SDK
 并设置 WDK 环境变量，然后执行标准工作区任务：
@@ -56,8 +80,9 @@ cargo make package-driver-flow --locked --profile release `
 处理 INF、使用 Inf2Cat 生成未签名 CAT。`driver-check` 只执行第一步，不修改安装包。
 `sign-test` 自动准备测试证书，依次签署 SYS、生成 CAT 并签署 CAT。
 
-统一构建会生成两个 `.sys`、从根目录的两个 `.inx` 生成并验证 INF，随后生成两个
-catalog。输出目录为：`\installer`
+### 本地构建产物
+
+构建脚本从 `driver\` 下的两个 `.inx` 生成并验证 INF。驱动包输出到项目根目录下的 `installer\`，即从当前目录访问的 `..\installer\`。构建不会自动替换系统中已安装的驱动。
 
 主要输出文件：
 
