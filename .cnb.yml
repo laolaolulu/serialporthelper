@@ -1,0 +1,23 @@
+"**":
+  push: &sdk_build
+    - name: Rust SDK (Windows x64)
+      docker:
+        image: rust:1.95-bookworm
+      stages:
+        - name: Prepare Windows target
+          script: rustup target add x86_64-pc-windows-msvc
+        - name: Build library and check examples
+          script: |
+            set -eu
+            cd sdk-rust
+            cargo build --release --lib --target x86_64-pc-windows-msvc
+            cargo check --release --all-targets --target x86_64-pc-windows-msvc
+    - name: .NET SDK (Windows x64)
+      docker:
+        image: mcr.microsoft.com/dotnet/sdk:8.0
+      stages:
+        - name: Build NuGet package
+          script: dotnet pack sdk-net/laolaolulu.serialport.csproj -c Release -p:EnableWindowsTargeting=true -o artifacts
+        - name: Compile serial checks
+          script: dotnet build tests/SerialChecks/SerialChecks.csproj -c Release -p:EnableWindowsTargeting=true
+  tag_push: *sdk_build
