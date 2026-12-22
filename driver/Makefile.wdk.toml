@@ -2,7 +2,7 @@ extend = "target/rust-driver-makefile.toml"
 
 [config]
 default_to_workspace = false
-skip_core_tasks = true
+# WDK packaging depends on the built-in cargo-make build task.
 load_script = '''
 #!@rust
 //! ```cargo
