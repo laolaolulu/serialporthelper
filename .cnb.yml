@@ -1,55 +1,18 @@
 "**":
-  push:
-    - name: Rust SDK (Windows x64)
-      docker:
-        image: rust:1.95-bookworm
-      stages:
-        - name: Prepare Windows target
-          script: rustup target add x86_64-pc-windows-msvc
-        - name: Build library and check examples
-          script: |
-            set -eu
-            cd sdk-rust
-            cargo build --release --lib --target x86_64-pc-windows-msvc
-            cargo check --release --all-targets --target x86_64-pc-windows-msvc
-    - name: .NET SDK (Windows x64)
-      docker:
-        image: mcr.microsoft.com/dotnet/sdk:8.0
-      stages:
-        - name: Build NuGet package
-          script: dotnet pack sdk-net/laolaolulu.serialport.csproj -c Release -p:EnableWindowsTargeting=true -o artifacts
-        - name: Compile serial checks
-          script: dotnet build tests/SerialChecks/SerialChecks.csproj -c Release -p:EnableWindowsTargeting=true
   tag_push:
-    - name: Publish Windows x64 SDKs and installer
+    - name: Publish Windows x64 installer
       docker:
         image: python:3.12-slim
       stages:
-        - name: Prepare version and bundled driver assets
+        - name: Package Windows x64 installer
           script: python .cnb/prepare.py
-        - name: Compile and package Rust SDK
-          image: rust:1.95-bookworm
-          script: |
-            set -eu
-            rustup target add x86_64-pc-windows-msvc
-            cd sdk-rust
-            cargo build --release --lib --target x86_64-pc-windows-msvc
-            cargo check --release --all-targets --target x86_64-pc-windows-msvc
-            cargo package --allow-dirty --no-verify
-            cp target/package/*.crate ../cnb-release/
-        - name: Compile .NET SDK and pack NuGet
-          image: mcr.microsoft.com/dotnet/sdk:8.0
-          script: |
-            set -eu
-            dotnet build tests/SerialChecks/SerialChecks.csproj -c Release -p:EnableWindowsTargeting=true
-            dotnet pack sdk-net/laolaolulu.serialport.csproj -c Release -p:EnableWindowsTargeting=true -p:Version="$(cat .cnb/version)" -o cnb-release
         - name: Create CNB Release
           type: git:release
           options:
             overlying: true
-            description: Windows x64 SDKs built by CNB. Installer uses the test-signed drivers bundled with this tag.
+            description: Windows x64 installer. Installer uses the test-signed drivers bundled with this tag.
         - name: Upload release files
           image: cnbcool/attachments
           settings:
             tag: ${CNB_BRANCH}
-            attachments: cnb-release/*
+            attachments: cnb-release/com-tool-windows-x64-*.zip
