@@ -1,9 +1,7 @@
 name: 同步到 CNB
 on:
   push:
-    branches: ['**']
     tags: ['**']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +12,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.repository == 'laolaolulu/serialporthelper'
+    if: github.event.deleted == false && github.repository == 'laolaolulu/serialporthelper'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

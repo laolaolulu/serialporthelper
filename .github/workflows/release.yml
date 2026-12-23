@@ -3,22 +3,12 @@ name: Release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing release tag to rebuild (for example v0.1.1)
-        required: true
-        type: string
-      use_bundled_drivers:
-        description: Use the signed installer files from this tag for a scripts-only release
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 defaults:
@@ -27,6 +17,7 @@ defaults:
 
 jobs:
   release:
+    if: github.event.deleted == false
     name: Build driver and publish GitHub Release
     runs-on: windows-2025
     timeout-minutes: 90
@@ -41,7 +32,7 @@ jobs:
       - name: Validate release tag
         id: version
         env:
-          RELEASE_TAG_INPUT: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TAG_INPUT: ${{ github.ref_name }}
         run: |
           $tagPattern = '^v(?<version>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*)|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:(?:0|[1-9]\d*)|\d*[A-Za-z-][0-9A-Za-z-]*))*)?)$'
           if ($env:RELEASE_TAG_INPUT -notmatch $tagPattern) {
@@ -73,7 +64,6 @@ jobs:
           "commit=$commit" >> $env:GITHUB_OUTPUT
 
       - name: Set up Rust release tools
-        if: ${{ !inputs.use_bundled_drivers }}
         run: |
           rustup toolchain install 1.95.0 --profile minimal
           rustup default 1.95.0
@@ -81,7 +71,6 @@ jobs:
           rustup target add x86_64-pc-windows-msvc
 
       - name: Set up Windows Driver Kit
-        if: ${{ !inputs.use_bundled_drivers }}
         run: |
           $sdkVersion = '10.0.26100'
           $versions = (Invoke-RestMethod `
@@ -133,17 +122,10 @@ jobs:
           "LIBCLANG_PATH=$(Split-Path -Parent $libClang)" >> $env:GITHUB_ENV
 
       - name: Build and test-sign drivers
-        if: ${{ !inputs.use_bundled_drivers }}
         working-directory: driver
         run: |
           & .\sign-test.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Driver build or test signing failed' }
-
-      - name: Validate bundled driver catalogs
-        if: inputs.use_bundled_drivers
-        run: |
-          & .\installer\install.ps1 -ValidateOnly -NonInteractive
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled driver validation failed' }
 
       - name: Build safe installer archive
         run: |
