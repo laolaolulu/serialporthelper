@@ -234,7 +234,7 @@ Console.WriteLine($"已创建：{automatic.Name}");
 Console.WriteLine($"已创建：{requested.Name}");
 ```
 
-自动分配时 SDK 会协调 Windows COM Name Arbiter。明确指定的编号必须在 `1..256` 范围内，且不能与已占用端口冲突。
+创建端口时 SDK 负责协调 Windows COM Name Arbiter（`msports.dll` `ComDB`）占号与失败回滚；`PortName`、`FriendlyName`、`\DosDevices\COMn` 和 `SERIALCOMM` 均由 `com_virtual.sys` 驱动在内核直接维护。明确指定的编号必须在 `1..256` 范围内，且不能与已占用端口冲突。
 
 ### 4.2 查询已创建的虚拟串口
 
@@ -321,8 +321,10 @@ SDK 会自动按驱动允许的最大帧大小分片，并为同一次写入分�
 ### 4.6 删除虚拟串口
 
 ```csharp
-// 删除指定虚拟串口 COM20；不传参数则删除全部虚拟串口
+// 删除指定虚拟串口 COM20，并释放其 ComDB 占号
 session.VirtualPorts.RemovePort(20);
+
+// 不传参数（或传 null）时向驱动发送 port = 0，原子删除全部虚拟串口并释放所有已登记的 ComDB 占号
 session.VirtualPorts.RemovePort();
 ```
 
@@ -464,6 +466,7 @@ catch (SerialPortHelperException ex)
 | `NotInstalled` | 驱动不完整且禁用了 `AutoInstall`。 |
 | `ElevationCancelled` | 用户取消了 UAC 授权。 |
 | `TestSigningRequired` | Windows 未以测试签名模式启动。 |
+| `RebootRequired` | 已安排重启以启用测试签名或完成驱动更新，需重启后重新初始化。 |
 | `InstallFailed` | 自动安装脚本失败或安装后检查仍不完整。 |
 | `ServiceStartFailed` | `com-tool` 服务无法在指定时间内启动。 |
 | `DeviceOpenFailed` | 无法打开监控或虚拟串口控制设备。 |

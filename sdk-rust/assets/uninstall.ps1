@@ -142,6 +142,7 @@ function Get-SuiteDevices {
     return @(Get-PnpDevice -ErrorAction Stop |
         Where-Object {
             $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
+            $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*' -or
             $_.InstanceId -like 'COMVIRTUAL\PORT*'
         })
 }
@@ -509,24 +510,21 @@ if (-not (Test-Administrator)) {
 
 Write-Host 'Uninstalling the laolaolulu.serialport driver suite... (正在卸载 laolaolulu.serialport 驱动套件...)'
 # 变量 $RestartRequired：记录对应条件或生命周期状态。
-# 取消等待中的手动安装，避免卸载后下次登录又重新安装，同时清理暂存目录。
+# 取消等待中的手动安装，避免卸载后下次登录又重新安装，同时清理所有暂存目录。
 if (-not $NonInteractive) {
     $resumeKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
     if ((Test-Path -LiteralPath $resumeKey) -and
         ((Get-Item -LiteralPath $resumeKey).GetValueNames() -contains 'SerialPortHelperResume')) {
-        $resumeCmd = (Get-Item -LiteralPath $resumeKey).GetValue('SerialPortHelperResume')
         Remove-ItemProperty -LiteralPath $resumeKey -Name SerialPortHelperResume
-        $programFiles = [Environment]::GetFolderPath('ProgramFiles')
-        if ($resumeCmd -match '-File "([^"]+\\install\.ps1)"') {
-            $stageDir = Split-Path -Parent $Matches[1]
-            if ((Split-Path -Parent $stageDir) -eq $programFiles -and
-                (Split-Path -Leaf $stageDir) -match '^SerialPortHelper-[0-9a-f]{32}$' -and
-                (Test-Path -LiteralPath $stageDir) -and
-                -not ((Get-Item -LiteralPath $stageDir).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-            }
-        }
         Write-Host '已取消重启后继续安装。'
+    }
+    $programFiles = [Environment]::GetFolderPath('ProgramFiles')
+    foreach ($stageDir in @(Get-ChildItem -LiteralPath $programFiles -Directory -Filter 'SerialPortHelper-*' -ErrorAction SilentlyContinue)) {
+        if ($stageDir.Name -match '^SerialPortHelper-[0-9a-f]{32}$' -and
+            $stageDir.FullName -ne $PSScriptRoot -and
+            -not ($stageDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $stageDir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 $RestartRequired = $false
@@ -590,6 +588,26 @@ foreach ($Service in @($VirtualService, $ToolService)) {
 }
 
 Release-OwnedComDbClaims
+$AppRegistryKey = Split-Path -Parent $ClaimsKey
+if ((Test-Path -LiteralPath $AppRegistryKey) -and
+    @(Get-ChildItem -LiteralPath $AppRegistryKey -ErrorAction SilentlyContinue).Count -eq 0 -and
+    @((Get-Item -LiteralPath $AppRegistryKey -ErrorAction SilentlyContinue).Property).Count -eq 0) {
+    Remove-Item -LiteralPath $AppRegistryKey -Force -ErrorAction SilentlyContinue
+}
+
+if (-not $NonInteractive) {
+    $RemovedCerts = 0
+    foreach ($Store in @('Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher')) {
+        foreach ($Cert in @(Get-ChildItem -Path $Store -ErrorAction SilentlyContinue |
+                Where-Object { $_.Subject -eq 'CN=WDRLocalTestCert' })) {
+            Remove-Item -LiteralPath $Cert.PSPath -ErrorAction SilentlyContinue
+            $RemovedCerts++
+        }
+    }
+    if ($RemovedCerts -gt 0) {
+        Write-Host "已移除 $RemovedCerts 条 WDRLocalTestCert 测试证书记录。"
+    }
+}
 
 if (@(Get-SuiteDevices).Count -ne 0) {
     Write-Warning 'Some virtual COM devices are still pending removal. (部分虚拟 COM 设备仍在等待删除。)'
@@ -651,30 +669,36 @@ if ($RestartRequired) {
 
 # 自动重装和安装失败回滚也调用此脚本，不能修改启动配置。
 if (-not $NonInteractive) {
-    $SkipRestartPrompt = $false
+    $AskRestartForUninstall = $RestartRequired
     try {
         if (Test-CurrentBootTestSigning) {
             Write-Warning 'Windows 当前处于测试签名模式。关闭后，其他依赖测试签名的驱动可能无法加载。'
-            $Answer = Read-Host '是否关闭测试签名，重启后恢复正常模式？[y/N]'
+            $Answer = Read-Host '是否立即重启 Windows 并恢复正常模式？[y/N]'
             if ($Answer -match '^(y|yes)$') {
                 & bcdedit.exe /set '{current}' testsigning off
                 if ($LASTEXITCODE -ne 0) {
                     throw "BCDEdit 返回错误码 $LASTEXITCODE"
                 }
                 $ExitCode = 3010
-                Write-Host '已设置关闭测试签名。请保存工作，重启 Windows 后将恢复正常模式。'
+                $AskRestartForUninstall = $false
+                Write-Host '已设置关闭测试签名，正在重启 Windows 以恢复正常模式...'
+                try {
+                    Restart-Computer -ErrorAction Stop
+                    exit 3010
+                } catch {
+                    Write-Warning "自动重启失败，已关闭测试签名，请手动重启 Windows。$($_.Exception.Message)"
+                }
             } elseif (-not $RestartRequired) {
-                $SkipRestartPrompt = $true
-                Write-Host '保留测试签名设置，不立即重启。'
+                Write-Host '已保留测试签名设置，不重启。'
             } else {
-                Write-Host '保留测试签名设置，但卸载驱动仍需要重启 Windows。'
+                Write-Host '已保留测试签名设置，但卸载驱动仍需要重启 Windows。'
             }
         }
     } catch {
         Write-Warning "无法确认或关闭测试签名，请检查系统启动配置。$($_.Exception.Message)"
         $ExitCode = 1
     }
-    if (-not $SkipRestartPrompt -and $ExitCode -eq 3010 -and (Read-Host '是否现在重启 Windows？选 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+    if ($AskRestartForUninstall -and $ExitCode -eq 3010 -and (Read-Host '是否现在重启 Windows？选 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
         try {
             Restart-Computer -ErrorAction Stop
             exit 3010

@@ -199,8 +199,14 @@ function Remove-ResumeFiles([string]$Directory) {
 function Complete-Installer {
     param([Parameter(Mandatory = $true)][int]$ExitCode)
 
-    if ($ResumeInstall -and $ExitCode -in 0,3010 -and -not $ValidateOnly) {
+    if ($ResumeInstall -and $ExitCode -in 0,3010,3011 -and -not $ValidateOnly) {
         try { Remove-ResumeFiles $ScriptDirectory } catch { Write-Warning $_.Exception.Message }
+    }
+    if ($ExitCode -eq 3010 -and -not $NonInteractive) {
+        if ((Read-Host '是否现在重启 Windows？选择 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+            Restart-Computer -ErrorAction Stop
+            exit 3010
+        }
     }
     if ($WaitOnError -and $ExitCode -in 3010,3011) { $WaitForExit = $true }
     Wait-ForInstallerExit
@@ -322,7 +328,8 @@ function Test-VirtualComplete {
         -Filter "Name='$ToolService'" -ErrorAction SilentlyContinue)
     $RootDevice = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
         Where-Object {
-            $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -and
+            ($_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
+             $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*') -and
             ($_.Status -eq 'OK' -or ($AllowPendingRestart -and $_.ConfigManagerErrorCode -eq 14))
         } |
         Select-Object -First 1
@@ -361,6 +368,7 @@ function Test-AnySuiteState {
     return [bool](Get-PnpDevice -ErrorAction SilentlyContinue |
         Where-Object {
             $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
+            $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*' -or
             $_.InstanceId -like 'COMVIRTUAL\PORT*'
         } | Select-Object -First 1)
 }
@@ -535,7 +543,7 @@ namespace SerialPortHelperInstaller
                 data.cbSize =
                     (UInt32)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
                 if (!SetupDiCreateDeviceInfo(
-                        set, "com-tool virtual serial bus",
+                        set, "COMVIRTUAL_BUS",
                         ref systemClass,
                         "com-tool virtual serial bus", IntPtr.Zero,
                         1, ref data))
@@ -729,6 +737,30 @@ if ($ValidateOnly) {
 
 if (-not (Test-Administrator)) {
     Invoke-ElevatedSelf
+}
+
+if (-not $ForceReinstall -and -not $ResumeInstall -and -not $NonInteractive -and (Test-AnySuiteState)) {
+    $InstalledComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
+    $InstalledPending = (-not $InstalledComplete) -and (Test-MonitorComplete) -and (Test-VirtualComplete -AllowPendingRestart)
+    if ($InstalledComplete) {
+        Write-Host '检测到本机已安装 laolaolulu.serialport 驱动套件。'
+    } elseif ($InstalledPending) {
+        Write-Warning '检测到本机已安装 laolaolulu.serialport 驱动套件（等待重启生效）。'
+    } else {
+        Write-Warning '检测到本机存在不完整的 laolaolulu.serialport 驱动安装状态。'
+    }
+    if ((Read-Host '是否卸载并重新安装驱动？[y/N]') -match '^(y|yes)$') {
+        $ForceReinstall = $true
+    } elseif ($InstalledComplete) {
+        Write-Host '保留现有驱动安装，已取消重新安装。'
+        Complete-Installer -ExitCode 0
+    } elseif ($InstalledPending) {
+        Write-Warning '驱动套件仍在等待重启生效，请先重启 Windows。'
+        Complete-Installer -ExitCode 3010
+    } else {
+        Write-Host '已取消安装。'
+        Complete-Installer -ExitCode 1223
+    }
 }
 
 if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {

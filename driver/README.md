@@ -9,8 +9,8 @@ Windows 10 1903+ x64 驱动：
 
 `com-monitor` 和 `com-abi` 是静态链接到驱动的内部库，不生成
 `.sys`。
-所有驱动使用 KMDF 1.25，`windows-drivers-rs` 固定在提交
-`66223e9310a2fd1e9755c064228f4abd62a8c21f`。
+所有驱动使用 KMDF 1.25，`windows-drivers-rs` 固定在发布标签 `wdk-v0.5.0`
+（提交 `0452304`，包含 `wdk 0.5.0`、`wdk-panic 0.5.0`、`wdk-sys 0.5.2`、`wdk-build 0.6.0`）。
 
 ## 目录
 
@@ -39,7 +39,7 @@ Windows 10 1903+ x64 驱动：
 
 ### 编译并测试签名
 
-在项目根目录打开 PowerShell。日常修改后只需运行一次 `sign-test`，它会自动构建两个驱动、打包并签名。
+在项目根目录打开 PowerShell。日常修改后只需运行一次 `sign-test`，它会自动构建两个驱动、打包、测试签名，并默认调用 `installer\prepare-sdk-assets.ps1` 将产物同步到两套 SDK 资源目录（传 `-SkipSyncSdkAssets` 可跳过同步）。
 
 ```powershell
 Set-Location .\driver
@@ -57,7 +57,7 @@ cargo make sign-test
 | --- | --- |
 | `cargo make driver-check` | 检查代码，不生成驱动包 |
 | `cargo make driver-package` | 编译并生成未签名的驱动包 |
-| `cargo make sign-test` | 编译并生成已测试签名的驱动包 |
+| `cargo make sign-test` | 编译、测试签名并同步产物到两套 SDK |
 
 如果出现 `libclang.dll was not found`，请确认已安装 LLVM。若安装在自定义位置，将下方路径改为包含 `libclang.dll` 的目录，再在同一 PowerShell 窗口重试。
 
@@ -109,11 +109,11 @@ Test Signing 模式启动。自动生成证书不等于自动信任证书。
 
 ## 安装与卸载
 
-管理员 PowerShell：
+在项目根目录使用管理员 PowerShell：
 
 ```powershell
-\installer\install.ps1
-\installer\uninstall.ps1
+.\installer\install.ps1
+.\installer\uninstall.ps1
 ```
 
 统一安装器会验证两个 CAT 使用同一签名者，并只导入匹配的公共 `.cer` 到本机
@@ -239,8 +239,8 @@ virtual 支持：
 | IOCTL | 作用 |
 |---|---|
 | `COM_VIRTUAL_IOCTL_CLAIM_DATA_CHANNEL` | 将当前句柄声明为系统唯一的数据控制端。 |
-| `COM_VIRTUAL_IOCTL_ADD_PORT` | 创建虚拟串口；请求端口为 0 时自动分配。 |
-| `COM_VIRTUAL_IOCTL_REMOVE_PORT` | 删除指定虚拟串口。 |
+| `COM_VIRTUAL_IOCTL_ADD_PORT` | 创建虚拟串口；请求端口为 `0` 时自动分配，`1..=256` 时创建指定端口。 |
+| `COM_VIRTUAL_IOCTL_REMOVE_PORT` | 删除虚拟串口；端口为 `1..=256` 时删除指定端口，为 `0` 时原子删除全部虚拟串口。 |
 | `COM_VIRTUAL_IOCTL_QUERY_PORTS` | 查询当前创建的全部虚拟串口。 |
 
 #### lpInBuffer 和 nInBufferSize
@@ -549,8 +549,8 @@ NTSTATUS 会由 Windows I/O Manager 映射为对应 Win32 错误码。
 虚拟串口公共 ABI 源码位于 `abi\src\virtual_port.rs`，包含：
 
 - `CLAIM_DATA_CHANNEL`
-- `ADD_PORT`（`RequestedPort=0` 为自动分配）
-- `REMOVE_PORT`
+- `ADD_PORT`（`RequestedPort=0` 为自动分配，`1..=256` 为指定端口号）
+- `REMOVE_PORT`（`port=1..=256` 删除指定虚拟串口，`port=0` 原子删除全部活动虚拟串口；当前无端口时直接返回 `STATUS_SUCCESS`）
 - `QUERY_PORTS`
 
 第三方程序写入 COMx 的数据通过 virtual 数据控制句柄的 `ReadFile` 读出；
@@ -560,10 +560,10 @@ NTSTATUS 会由 Windows I/O Manager 映射为对应 Win32 错误码。
 单帧 payload 最大 4096 字节，记录按 8 字节对齐。端口只存在于本次驱动加载期间，
 Windows 重启或驱动重载后列表为空。
 
-端口注册 `GUID_DEVINTERFACE_COMPORT`、`\DosDevices\COMn` 和
-`HARDWARE\DEVICEMAP\SERIALCOMM`，并实现 `System.IO.Ports.SerialPort`
-常用的串口 IOCTL。波特率和握手参数会保存并可查询，但虚拟驱动不模拟物理
-速率限制，也不执行 RTS/CTS 或 XON/XOFF 流控。
+`com_virtual.sys` 在内核启动阶段自行完成 `GUID_DEVINTERFACE_COMPORT`、`\DosDevices\COMn`、
+`HARDWARE\DEVICEMAP\SERIALCOMM`、`PortName` 以及 `DEVPKEY_DEVICE_FRIENDLY_NAME`（`com-virtual (COMn)`）的注册，
+并实现标准串口 IOCTL（波特率、数据位/校验位/停止位、超时、握手、DTR/RTS、Purge、WaitMask、Modem/Comm 状态等）。
+波特率和握手参数会保存并可回读，但虚拟驱动不模拟物理速率限制，也不执行 RTS/CTS 或 XON/XOFF 流控。
 
 请先在测试机启用测试签名，并使用 Driver Verifier 的 I/O、IRQL、Pool、
 PnP/Power 和 Force pending I/O 检查后再部署。

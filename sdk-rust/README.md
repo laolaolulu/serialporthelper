@@ -230,6 +230,8 @@ println!("已创建 {} 和 {}", automatic.name(), requested.name());
 # Ok::<(), laolaolulu_serialport::Error>(())
 ```
 
+创建端口时 SDK 通过 `msports.dll`（`ComDB`）协调端口占号与失败回滚，与 .NET SDK 保持一致；`PortName`、`FriendlyName`、`\DosDevices\COMn` 和 `SERIALCOMM` 均由 `com_virtual.sys` 驱动在内核直接维护。
+
 ### 4.2 查询已创建的虚拟串口
 
 ```rust,no_run
@@ -336,8 +338,10 @@ use laolaolulu_serialport::{Options, Session};
 let session = Session::initialize(Options::default())?;
 let port = session.virtual_ports().create_port(None)?;
 
-// 删除指定虚拟端口；传入 None 时删除所有虚拟端口
+// Some(port) 删除指定虚拟端口并释放其 ComDB 占号
 session.virtual_ports().remove_port(Some(port.port))?;
+
+// None 向驱动发送 port = 0，原子删除全部虚拟串口并释放所有已登记的 ComDB 占号
 session.virtual_ports().remove_port(None)?;
 # Ok::<(), laolaolulu_serialport::Error>(())
 ```
@@ -437,7 +441,7 @@ match Session::initialize(Options::default()) {
 }
 ```
 
-常见 `ErrorKind` 包括 `NotInstalled`、`ElevationCancelled`、`TestSigningRequired`、`InstallFailed`、`ServiceStartFailed`、`DeviceOpenFailed`、`InvalidPort`、`DataChannelInUse`、`Protocol`、`Cancelled`、`Timeout` 和 `Native`。
+常见 `ErrorKind` 包括 `NotInstalled`、`ElevationCancelled`、`TestSigningRequired`、`RebootRequired`、`InstallFailed`、`ServiceStartFailed`、`DeviceOpenFailed`、`InvalidPort`、`DataChannelInUse`、`Protocol`、`Cancelled`、`Timeout` 和 `Native`。
 
 ## 7. 并发、资源和数据说明
 
