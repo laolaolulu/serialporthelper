@@ -1,7 +1,9 @@
 name: 同步到 CNB
 on:
-  push:
-    tags: ['**']
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,7 +14,10 @@ concurrency:
 
 jobs:
   sync:
-    if: github.event.deleted == false && github.repository == 'laolaolulu/serialporthelper'
+    if: >-
+      github.repository == 'laolaolulu/serialporthelper' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

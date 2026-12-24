@@ -30,17 +30,20 @@ else:
     repo = os.environ.get("GITHUB_REPO", "laolaolulu/serialporthelper")
     url = f"https://github.com/{repo}/releases/download/{tag}/{archive_name}"
     last_error = None
-    for attempt in range(1, 13):
+    for attempt in range(1, 21):
+        print(f"[{attempt}/20] Downloading {url}", flush=True)
         try:
             with urllib.request.urlopen(url, timeout=60) as response:
                 archive_path.write_bytes(response.read())
             if archive_path.stat().st_size == 0:
                 raise RuntimeError("Downloaded archive is empty")
+            print(f"Downloaded {archive_path} ({archive_path.stat().st_size} bytes)", flush=True)
             last_error = None
             break
         except (urllib.error.URLError, RuntimeError) as exc:
             last_error = exc
-            if attempt < 12:
+            print(f"Attempt {attempt} failed: {exc}", flush=True)
+            if attempt < 20:
                 time.sleep(15)
     if last_error is not None:
         raise SystemExit(f"Failed to download {url}: {last_error}")
