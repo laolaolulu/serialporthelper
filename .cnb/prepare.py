@@ -9,7 +9,7 @@ out.mkdir()
 files = [
     "com_tool.inf", "com_tool.sys", "com_tool.cat",
     "com_virtual.inf", "com_virtual.sys", "com_virtual.cat",
-    "WDRLocalTestCert.cer", "install.ps1", "uninstall.ps1", "restart-ports.ps1",
+    "WDRLocalTestCert.cer", "install.ps1", "uninstall.ps1",
     "install.cmd", "uninstall.cmd", "README.md",
 ]
 with ZipFile(out / f"com-tool-windows-x64-{tag}.zip", "x", ZIP_DEFLATED) as archive:

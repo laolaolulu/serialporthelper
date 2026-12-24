@@ -9,18 +9,10 @@ param(
 
 # 变量 $ErrorActionPreference：保存当前处理步骤所需的中间值。
 $ErrorActionPreference = 'Stop'
-# 变量 $ToolService：保存对应的系统资源或同步对象句柄。
 $ToolService = 'com-tool'
-# 变量 $VirtualService：保存对应的系统资源或同步对象句柄。
 $VirtualService = 'com-virtual'
-# 变量 $LegacyMonitorService：保存对应的系统资源或同步对象句柄。
-$LegacyMonitorService = 'com-monitor'
-# 变量 $LegacyVirtualPortService：保存对应的系统资源或同步对象句柄。
-$LegacyVirtualPortService = 'com-virtual-port'
-# 变量 $PortsClassKey：保存名称、路径或文本配置值。
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
-# 变量 $ClaimsKey：保存名称、路径或文本配置值。
 $ClaimsKey = 'HKLM:\SOFTWARE\laolaolulu.serialport\ComDbClaims'
 
 # 函数 Set-ChineseConsoleFont：更新对应配置或运行状态。
@@ -146,12 +138,10 @@ function Get-PortsUpperFilters {
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 }
 
-# 函数 Get-SuiteDevices：查询并返回对应状态或标识值。
 function Get-SuiteDevices {
     return @(Get-PnpDevice -ErrorAction Stop |
         Where-Object {
             $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
-            $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
             $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*' -or
             $_.InstanceId -like 'COMVIRTUAL\PORT*'
         })
@@ -405,8 +395,7 @@ function Update-DetachedPorts {
         try {
             $stack = (Get-PnpDeviceProperty -InstanceId $id -KeyName DEVPKEY_Device_Stack -ErrorAction Stop).Data
             if (-not $stack) { throw '驱动栈为空' }
-            if ($stack -notcontains "\Driver\$ToolService" -and
-                $stack -notcontains "\Driver\$LegacyMonitorService") { continue }
+            if ($stack -notcontains "\Driver\$ToolService") { continue }
             if (-not $RestartPorts) {
                 Write-Warning "$id 仍挂载监控驱动，请重新插拔设备或使用 -RestartPorts。"
                 continue
@@ -521,7 +510,7 @@ if (-not (Test-Administrator)) {
 
 Write-Host 'Uninstalling the laolaolulu.serialport driver suite... (正在卸载 laolaolulu.serialport 驱动套件...)'
 # 变量 $RestartRequired：记录对应条件或生命周期状态。
-# 取消等待中的手动安装，避免卸载后下次登录又重新安装。
+# 取消等待中的手动安装，避免卸载后下次登录又重新安装，同时清理所有暂存目录。
 if (-not $NonInteractive) {
     $resumeKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
     if ((Test-Path -LiteralPath $resumeKey) -and
@@ -529,20 +518,22 @@ if (-not $NonInteractive) {
         Remove-ItemProperty -LiteralPath $resumeKey -Name SerialPortHelperResume
         Write-Host '已取消重启后继续安装。'
     }
+    $programFiles = [Environment]::GetFolderPath('ProgramFiles')
+    foreach ($stageDir in @(Get-ChildItem -LiteralPath $programFiles -Directory -Filter 'SerialPortHelper-*' -ErrorAction SilentlyContinue)) {
+        if ($stageDir.Name -match '^SerialPortHelper-[0-9a-f]{32}$' -and
+            $stageDir.FullName -ne $PSScriptRoot -and
+            -not ($stageDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $stageDir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 $RestartRequired = $false
-# 变量 $HadMonitorState：保存当前请求、上下文或配置状态。
 $HadMonitorState =
     (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService") -or
-    (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$LegacyMonitorService")
-# 变量 $HadMonitorState：保存当前请求、上下文或配置状态。
-$HadMonitorState = $HadMonitorState -or [bool](Get-PortsUpperFilters |
-    Where-Object {
-        [string]::Equals($_, $ToolService,
-            [StringComparison]::OrdinalIgnoreCase) -or
-        [string]::Equals($_, $LegacyMonitorService,
-            [StringComparison]::OrdinalIgnoreCase)
-    })
+    [bool](Get-PortsUpperFilters |
+        Where-Object {
+            [string]::Equals($_, $ToolService, [StringComparison]::OrdinalIgnoreCase)
+        })
 
 if (Remove-ConfiguredVirtualPorts) {
     Write-Warning '控制接口清理未完成，将通过 PnP 移除设备并复查。'
@@ -570,14 +561,9 @@ if (Remove-PnpDevices -Devices $RootDevices `
     $RestartRequired = $true
 }
 
-# 变量 $Existing：保存当前处理步骤所需的中间值。
 $Existing = Get-PortsUpperFilters
-# 变量 $Remaining：保存当前处理步骤所需的中间值。
 $Remaining = @($Existing | Where-Object {
-        -not [string]::Equals($_, $ToolService,
-            [StringComparison]::OrdinalIgnoreCase) -and
-        -not [string]::Equals($_, $LegacyMonitorService,
-            [StringComparison]::OrdinalIgnoreCase)
+        -not [string]::Equals($_, $ToolService, [StringComparison]::OrdinalIgnoreCase)
     })
 if ($Remaining.Count -eq 0) {
     Remove-ItemProperty -Path $PortsClassKey -Name UpperFilters `
@@ -591,24 +577,37 @@ if ($HadMonitorState -and (Update-DetachedPorts)) {
     $RestartRequired = $true
 }
 
-if (Remove-DriverStorePackages -OriginalNames @(
-        'com_virtual.inf', 'com_tool.inf',
-        'com_monitor.inf', 'com_virtual_port.inf',
-        'com_virtual_bus.inf')) {
-    # 变量 $RestartRequired：记录对应条件或生命周期状态。
+if (Remove-DriverStorePackages -OriginalNames @('com_virtual.inf', 'com_tool.inf')) {
     $RestartRequired = $true
 }
 
-foreach ($Service in @(
-        $VirtualService, $ToolService,
-        $LegacyVirtualPortService, $LegacyMonitorService)) {
+foreach ($Service in @($VirtualService, $ToolService)) {
     if (Remove-ServiceEntry -Name $Service) {
-        # 变量 $RestartRequired：记录对应条件或生命周期状态。
         $RestartRequired = $true
     }
 }
 
 Release-OwnedComDbClaims
+$AppRegistryKey = Split-Path -Parent $ClaimsKey
+if ((Test-Path -LiteralPath $AppRegistryKey) -and
+    @(Get-ChildItem -LiteralPath $AppRegistryKey -ErrorAction SilentlyContinue).Count -eq 0 -and
+    @((Get-Item -LiteralPath $AppRegistryKey -ErrorAction SilentlyContinue).Property).Count -eq 0) {
+    Remove-Item -LiteralPath $AppRegistryKey -Force -ErrorAction SilentlyContinue
+}
+
+if (-not $NonInteractive) {
+    $RemovedCerts = 0
+    foreach ($Store in @('Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher')) {
+        foreach ($Cert in @(Get-ChildItem -Path $Store -ErrorAction SilentlyContinue |
+                Where-Object { $_.Subject -eq 'CN=WDRLocalTestCert' })) {
+            Remove-Item -LiteralPath $Cert.PSPath -ErrorAction SilentlyContinue
+            $RemovedCerts++
+        }
+    }
+    if ($RemovedCerts -gt 0) {
+        Write-Host "已移除 $RemovedCerts 条 WDRLocalTestCert 测试证书记录。"
+    }
+}
 
 if (@(Get-SuiteDevices).Count -ne 0) {
     Write-Warning 'Some virtual COM devices are still pending removal. (部分虚拟 COM 设备仍在等待删除。)'
@@ -617,12 +616,12 @@ if (@(Get-SuiteDevices).Count -ne 0) {
 }
 
 function Test-CurrentBootTestSigning {
-    if (-not ('SerialPortHelperInstaller.CodeIntegrity' -as [type])) {
+    if (-not ('SerialPortHelperUninstaller.CodeIntegrity' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
-namespace SerialPortHelperInstaller
+namespace SerialPortHelperUninstaller
 {
     public static class CodeIntegrity
     {
@@ -657,7 +656,7 @@ namespace SerialPortHelperInstaller
 }
 '@
     }
-    return [SerialPortHelperInstaller.CodeIntegrity]::IsTestSigningEnabled()
+    return [SerialPortHelperUninstaller.CodeIntegrity]::IsTestSigningEnabled()
 }
 
 $ExitCode = 0
@@ -670,28 +669,36 @@ if ($RestartRequired) {
 
 # 自动重装和安装失败回滚也调用此脚本，不能修改启动配置。
 if (-not $NonInteractive) {
-    $SkipRestartPrompt = $false
+    $AskRestartForUninstall = $RestartRequired
     try {
         if (Test-CurrentBootTestSigning) {
             Write-Warning 'Windows 当前处于测试签名模式。关闭后，其他依赖测试签名的驱动可能无法加载。'
-            $Answer = Read-Host '是否关闭测试签名，重启后恢复正常模式？[y/N]'
+            $Answer = Read-Host '是否立即重启 Windows 并恢复正常模式？[y/N]'
             if ($Answer -match '^(y|yes)$') {
                 & bcdedit.exe /set '{current}' testsigning off
                 if ($LASTEXITCODE -ne 0) {
                     throw "BCDEdit 返回错误码 $LASTEXITCODE"
                 }
                 $ExitCode = 3010
-                Write-Host '已设置关闭测试签名。请保存工作，重启 Windows 后将恢复正常模式。'
+                $AskRestartForUninstall = $false
+                Write-Host '已设置关闭测试签名，正在重启 Windows 以恢复正常模式...'
+                try {
+                    Restart-Computer -ErrorAction Stop
+                    exit 3010
+                } catch {
+                    Write-Warning "自动重启失败，已关闭测试签名，请手动重启 Windows。$($_.Exception.Message)"
+                }
+            } elseif (-not $RestartRequired) {
+                Write-Host '已保留测试签名设置，不重启。'
             } else {
-                $SkipRestartPrompt = $true
-                Write-Host '保留测试签名设置，不立即重启。'
+                Write-Host '已保留测试签名设置，但卸载驱动仍需要重启 Windows。'
             }
         }
     } catch {
         Write-Warning "无法确认或关闭测试签名，请检查系统启动配置。$($_.Exception.Message)"
         $ExitCode = 1
     }
-    if (-not $SkipRestartPrompt -and $ExitCode -eq 3010 -and (Read-Host '是否现在重启 Windows？选 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+    if ($AskRestartForUninstall -and $ExitCode -eq 3010 -and (Read-Host '是否现在重启 Windows？选 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
         try {
             Restart-Computer -ErrorAction Stop
             exit 3010

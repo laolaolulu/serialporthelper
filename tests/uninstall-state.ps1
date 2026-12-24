@@ -3,7 +3,6 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $abi = Get-Content "$root/driver/abi/src/virtual_port.rs" -Raw -Encoding UTF8
 $ToolService = 'com-tool'
-$LegacyMonitorService = 'com-monitor'
 $RestartPorts = $true
 function sc.exe { $script:LASTEXITCODE=$script:codes.Dequeue() }
 function Start-Sleep {}

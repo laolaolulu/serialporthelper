@@ -156,7 +156,6 @@ jobs:
                   'com-tool/WDRLocalTestCert.cer',
                   'com-tool/install.cmd',
                   'com-tool/uninstall.cmd',
-                  'com-tool/restart-ports.ps1',
                   'com-tool/install.ps1',
                   'com-tool/uninstall.ps1'
               )

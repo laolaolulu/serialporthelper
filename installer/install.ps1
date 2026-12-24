@@ -21,15 +21,8 @@ if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
     $PackageDirectory = $ScriptDirectory
 }
 
-# 变量 $ToolService：保存对应的系统资源或同步对象句柄。
 $ToolService = 'com-tool'
-# 变量 $VirtualService：保存对应的系统资源或同步对象句柄。
 $VirtualService = 'com-virtual'
-# 变量 $LegacyMonitorService：保存对应的系统资源或同步对象句柄。
-$LegacyMonitorService = 'com-monitor'
-# 变量 $LegacyVirtualPortService：保存对应的系统资源或同步对象句柄。
-$LegacyVirtualPortService = 'com-virtual-port'
-# 变量 $PortsClassKey：保存名称、路径或文本配置值。
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
 
@@ -175,7 +168,7 @@ function Register-DriverResume {
         foreach ($file in $RequiredFiles + @($CertificatePath)) {
             Copy-Item -LiteralPath $file -Destination $stage
         }
-        foreach ($file in 'install.ps1','uninstall.ps1','restart-ports.ps1') {
+        foreach ($file in 'install.ps1','uninstall.ps1') {
             Copy-Item -LiteralPath (Join-Path $ScriptDirectory $file) -Destination $stage
         }
         New-ItemProperty -LiteralPath $key -Name $name -Value $cmd -PropertyType String | Out-Null
@@ -197,7 +190,7 @@ function Remove-ResumeFiles([string]$Directory) {
         (Split-Path -Leaf $Directory) -notmatch '^SerialPortHelper-[0-9a-f]{32}$' -or
         ((Get-Item -LiteralPath $Directory).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
     foreach ($leaf in 'com_tool.inf','com_tool.sys','com_tool.cat','com_virtual.inf','com_virtual.sys','com_virtual.cat',
-                     'WDRLocalTestCert.cer','install.ps1','uninstall.ps1','restart-ports.ps1') {
+                     'WDRLocalTestCert.cer','install.ps1','uninstall.ps1') {
         [IO.File]::Delete((Join-Path $Directory $leaf))
     }
     [IO.Directory]::Delete($Directory, $false)
@@ -206,8 +199,14 @@ function Remove-ResumeFiles([string]$Directory) {
 function Complete-Installer {
     param([Parameter(Mandatory = $true)][int]$ExitCode)
 
-    if ($ResumeInstall -and $ExitCode -eq 0 -and -not $ValidateOnly) {
+    if ($ResumeInstall -and $ExitCode -in 0,3010,3011 -and -not $ValidateOnly) {
         try { Remove-ResumeFiles $ScriptDirectory } catch { Write-Warning $_.Exception.Message }
+    }
+    if ($ExitCode -eq 3010 -and -not $NonInteractive) {
+        if ((Read-Host '是否现在重启 Windows？选择 N 可稍后手动重启 [y/N]') -match '^(y|yes)$') {
+            Restart-Computer -ErrorAction Stop
+            exit 3010
+        }
     }
     if ($WaitOnError -and $ExitCode -in 3010,3011) { $WaitForExit = $true }
     Wait-ForInstallerExit
@@ -227,13 +226,13 @@ function Test-Administrator {
 # 函数 Invoke-ElevatedSelf：封装对应处理步骤，并集中管理其状态与错误边界。
 function Invoke-ElevatedSelf {
     Write-Host 'Requesting administrator privileges... (正在请求管理员权限...)'
-    # 变量 $Arguments：保存当前处理步骤所需的中间值。
+    $SafePackageDirectory = if ($PackageDirectory.EndsWith('\')) { "$PackageDirectory\" } else { $PackageDirectory }
     $Arguments = @(
         '-NoLogo',
         '-NoProfile',
         '-ExecutionPolicy', 'Bypass',
         '-File', "`"$PSCommandPath`"",
-        '-PackageDirectory', "`"$PackageDirectory`""
+        '-PackageDirectory', "`"$SafePackageDirectory`""
     )
     foreach ($Switch in @(
             'RestartPorts', 'ForceReinstall', 'NonInteractive',
@@ -327,16 +326,13 @@ function Test-VirtualComplete {
     # 变量 $BusService：保存对应的系统资源或同步对象句柄。
     $BusService = [bool](Get-CimInstance Win32_SystemDriver `
         -Filter "Name='$ToolService'" -ErrorAction SilentlyContinue)
-    # 变量 $RootDevice：保存对应的系统资源或同步对象句柄。
     $RootDevice = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
         Where-Object {
             ($_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
-             $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
              $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*') -and
             ($_.Status -eq 'OK' -or ($AllowPendingRestart -and $_.ConfigManagerErrorCode -eq 14))
         } |
         Select-Object -First 1
-    # 变量 $PortPackage：保存当前处理步骤所需的中间值。
     $PortPackage = Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
         Where-Object {
             [IO.Path]::GetFileName($_.OriginalFileName) -eq
@@ -348,7 +344,6 @@ function Test-VirtualComplete {
     return $BusService -and [bool]$RootDevice -and [bool]$PortPackage
 }
 
-# 函数 Test-AnySuiteState：检查输入或当前状态是否满足约束。
 function Test-AnySuiteState {
     if ((Test-MonitorComplete) -or (Test-VirtualComplete)) {
         return $true
@@ -359,26 +354,20 @@ function Test-AnySuiteState {
         }) {
         return $true
     }
-    foreach ($Service in @(
-            $ToolService, $VirtualService,
-            $LegacyMonitorService, $LegacyVirtualPortService)) {
+    foreach ($Service in @($ToolService, $VirtualService)) {
         if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Service") {
             return $true
         }
     }
     if (Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
         Where-Object {
-            [IO.Path]::GetFileName($_.OriginalFileName) -in @(
-                'com_tool.inf', 'com_virtual.inf',
-                'com_monitor.inf', 'com_virtual_bus.inf',
-                'com_virtual_port.inf')
+            [IO.Path]::GetFileName($_.OriginalFileName) -in @('com_tool.inf', 'com_virtual.inf')
         } | Select-Object -First 1) {
         return $true
     }
     return [bool](Get-PnpDevice -ErrorAction SilentlyContinue |
         Where-Object {
             $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
-            $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
             $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*' -or
             $_.InstanceId -like 'COMVIRTUAL\PORT*'
         } | Select-Object -First 1)
@@ -554,7 +543,7 @@ namespace SerialPortHelperInstaller
                 data.cbSize =
                     (UInt32)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
                 if (!SetupDiCreateDeviceInfo(
-                        set, "com-tool virtual serial bus",
+                        set, "COMVIRTUAL_BUS",
                         ref systemClass,
                         "com-tool virtual serial bus", IntPtr.Zero,
                         1, ref data))
@@ -750,6 +739,30 @@ if (-not (Test-Administrator)) {
     Invoke-ElevatedSelf
 }
 
+if (-not $ForceReinstall -and -not $ResumeInstall -and -not $NonInteractive -and (Test-AnySuiteState)) {
+    $InstalledComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
+    $InstalledPending = (-not $InstalledComplete) -and (Test-MonitorComplete) -and (Test-VirtualComplete -AllowPendingRestart)
+    if ($InstalledComplete) {
+        Write-Host '检测到本机已安装 laolaolulu.serialport 驱动套件。'
+    } elseif ($InstalledPending) {
+        Write-Warning '检测到本机已安装 laolaolulu.serialport 驱动套件（等待重启生效）。'
+    } else {
+        Write-Warning '检测到本机存在不完整的 laolaolulu.serialport 驱动安装状态。'
+    }
+    if ((Read-Host '是否卸载并重新安装驱动？[y/N]') -match '^(y|yes)$') {
+        $ForceReinstall = $true
+    } elseif ($InstalledComplete) {
+        Write-Host '保留现有驱动安装，已取消重新安装。'
+        Complete-Installer -ExitCode 0
+    } elseif ($InstalledPending) {
+        Write-Warning '驱动套件仍在等待重启生效，请先重启 Windows。'
+        Complete-Installer -ExitCode 3010
+    } else {
+        Write-Host '已取消安装。'
+        Complete-Installer -ExitCode 1223
+    }
+}
+
 if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {
     Write-Warning '当前驱动为测试签名，Windows 本次启动未进入测试签名模式。尚未安装驱动。'
     if ($NonInteractive) { Complete-Installer -ExitCode 3011 }
@@ -774,11 +787,14 @@ if ($TestPackage -and -not (Test-CurrentBootTestSigning)) {
     exit 3010
 }
 
-# 变量 $SuiteComplete：保存当前处理步骤所需的中间值。
 $SuiteComplete = (Test-MonitorComplete) -and (Test-VirtualComplete)
 if ($SuiteComplete -and -not $ForceReinstall) {
     Write-Host 'The complete com-tool driver suite is already installed. (完整的 com-tool 驱动套件已经安装。)'
     Complete-DriverInstallation -Pending $false
+}
+if (-not $ForceReinstall -and (Test-MonitorComplete) -and (Test-VirtualComplete -AllowPendingRestart)) {
+    Write-Warning '驱动套件已安装但仍在等待重启生效，请先重启 Windows。'
+    Complete-Installer -ExitCode 3010
 }
 
 Write-Host 'Installing the laolaolulu.serialport driver suite... (正在安装 laolaolulu.serialport 驱动套件...)'

@@ -569,18 +569,37 @@ unsafe fn rollback_add(port: u16, instance_id: u64) {
     unsafe { crate::registry::PORTS.clear(port, instance_id) };
 }
 
-/// 标记端口移除并通知动态子列表撤销 PDO。
-// 函数 ioctl_remove：封装对应处理步骤，并集中管理其状态与错误边界。
+/// 标记单个或全部端口移除，并通知动态子列表撤销对应 PDO。
 unsafe fn ioctl_remove(request: WDFREQUEST, input_size: usize) {
     if input_size < size_of::<RemovePortRequest>() {
         complete(request, STATUS_BUFFER_TOO_SMALL, 0);
         return;
     }
-    // 局部变量 input：保存当前处理的二进制数据或缓冲区。
     let Some(input) = (unsafe { read_input::<RemovePortRequest>(request) }) else {
         return;
     };
-    // 局部变量 instance_id：保存当前对象的编号、位置或唯一标识。
+    let Some(list) = (unsafe { crate::registry::PORTS.child_list() }) else {
+        complete(request, wdk_sys::STATUS_DEVICE_NOT_READY, 0);
+        return;
+    };
+    if input.port == 0 {
+        let mut final_status = STATUS_SUCCESS;
+        while let Some((port, instance_id)) = unsafe { crate::registry::PORTS.begin_remove_next() } {
+            let mut description = ChildIdentification::new(port, instance_id);
+            let status = unsafe {
+                call_unsafe_wdf_function_binding!(
+                    WdfChildListUpdateChildDescriptionAsMissing,
+                    list.0,
+                    &mut description.header,
+                )
+            };
+            if !nt_success(status) && status != STATUS_NO_MORE_ENTRIES && nt_success(final_status) {
+                final_status = status;
+            }
+        }
+        complete(request, final_status, 0);
+        return;
+    }
     let instance_id = match unsafe { crate::registry::PORTS.begin_remove(input.port) } {
         Ok(value) => value,
         Err(status) => {
@@ -588,14 +607,7 @@ unsafe fn ioctl_remove(request: WDFREQUEST, input_size: usize) {
             return;
         }
     };
-    // 局部变量 description：保存当前处理步骤所需的中间值。
     let mut description = ChildIdentification::new(input.port, instance_id);
-    // 局部变量 list：保存当前处理步骤所需的中间值。
-    let Some(list) = (unsafe { crate::registry::PORTS.child_list() }) else {
-        complete(request, wdk_sys::STATUS_DEVICE_NOT_READY, 0);
-        return;
-    };
-    // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe {
         call_unsafe_wdf_function_binding!(
             WdfChildListUpdateChildDescriptionAsMissing,

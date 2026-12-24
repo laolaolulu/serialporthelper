@@ -2,10 +2,6 @@
 default_to_workspace = false
 skip_core_tasks = true
 
-[tasks.package-driver-flow]
-command = "cargo"
-args = ["make", "--makefile", "Makefile.wdk.toml", "package-driver-flow", "${@}"]
-
 [tasks.format]
 description = "Formats all driver workspace crates."
 command = "cargo"

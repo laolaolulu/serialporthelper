@@ -57,7 +57,7 @@ foreach ($case in 'production','ready','silent','cancel','later','now','pending'
     $staged = $case -in 'later','now','blocked'
     if ($reminders -ne [int]($case -in 'cancel','later','now','pending','blocked') -or
         $result -notlike $expected[$case] -or $checks -ne [int]$TestPackage -or
-        $bcd -ne [int]$staged -or $copies -ne (10 * [int]$staged) -or
+        $bcd -ne [int]$staged -or $copies -ne (9 * [int]$staged) -or
         $registered -ne ($case -in 'later','now') -or $removed -ne ($case -eq 'blocked') -or
         $restart -ne ($case -eq 'now')) { throw "$case failed: $result, $copies copies, $bcd BCD calls" }
     Write-Host "PASS $case"

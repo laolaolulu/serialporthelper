@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Laolaolulu.SerialPort;
 using static Laolaolulu.SerialPort.SerialPortHelperErrorKind;
 
@@ -48,9 +50,23 @@ await using var owner = session;
 var v = session.VirtualPorts;
 var m = session.Monitor;
 var before = v.QueryPorts();
-var port = v.CreatePort();
+var existingNames = new HashSet<string>(
+    m.QueryPorts().Select(p => p.Name).Concat(before.Select(p => p.Name)),
+    StringComparer.OrdinalIgnoreCase);
+ushort requestedPort = 0;
+for (ushort candidate = 200; candidate <= 250; candidate++)
+{
+    if (!existingNames.Contains($"COM{candidate}"))
+    {
+        requestedPort = candidate;
+        break;
+    }
+}
+Check(requestedPort != 0, "find free requested port");
+var port = v.CreatePort(requestedPort);
 try
 {
+    Check(port.Port == requestedPort && port.Name == $"COM{requestedPort}", "create requested port");
     Check(!before.Any(p => p.Port == port.Port) && v.QueryPorts().Any(p => p.Port == port.Port), "create/query");
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
     var ct = deadline.Token;
@@ -61,6 +77,8 @@ try
     {
         Check(m.QueryPorts().Any(p => p.Name == port.Name && p.Monitoring), "monitor enabled");
         await using var stream = new FileStream(@"\\.\" + port.Name, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, true);
+        SerialWin32.VerifyStandardSerialConfig(stream.SafeFileHandle);
+        Console.WriteLine("PASS standard serial DCB/timeouts");
         byte[] data = [0, 42, 255, 13, 10];
         async Task Inject(VirtualDataChannel channel)
         {
@@ -96,5 +114,83 @@ try
 }
 finally { v.RemovePort(port.Port); }
 Check(!v.QueryPorts().Any(p => p.Port == port.Port), "virtual port removed");
+
+// 验证不传串口号时删除所有虚拟串口
+var batch1 = v.CreatePort();
+var batch2 = v.CreatePort();
+try
+{
+    var listed = v.QueryPorts();
+    Check(listed.Any(p => p.Port == batch1.Port) && listed.Any(p => p.Port == batch2.Port), "query multiple virtual ports");
+    v.RemovePort();
+    Check(v.QueryPorts().Count == 0, "remove all virtual ports");
+}
+finally
+{
+    if (v.QueryPorts().Count > 0)
+        v.RemovePort();
+}
 return 0;
+
+static class SerialWin32
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Dcb
+    {
+        public uint DCBlength;
+        public uint BaudRate;
+        public uint Flags;
+        public ushort wReserved;
+        public ushort XonLim;
+        public ushort XoffLim;
+        public byte ByteSize;
+        public byte Parity;
+        public byte StopBits;
+        public byte XonChar;
+        public byte XoffChar;
+        public byte ErrorChar;
+        public byte EofChar;
+        public byte EvtChar;
+        public ushort wReserved1;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CommTimeouts
+    {
+        public uint ReadIntervalTimeout;
+        public uint ReadTotalTimeoutMultiplier;
+        public uint ReadTotalTimeoutConstant;
+        public uint WriteTotalTimeoutMultiplier;
+        public uint WriteTotalTimeoutConstant;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetCommState(SafeFileHandle hFile, ref Dcb lpDCB);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetCommState(SafeFileHandle hFile, ref Dcb lpDCB);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetCommTimeouts(SafeFileHandle hFile, ref CommTimeouts lpCommTimeouts);
+
+    public static void VerifyStandardSerialConfig(SafeFileHandle handle)
+    {
+        var dcb = new Dcb { DCBlength = (uint)Marshal.SizeOf<Dcb>() };
+        if (!GetCommState(handle, ref dcb))
+            throw new InvalidDataException($"GetCommState failed: {Marshal.GetLastWin32Error()}");
+        dcb.BaudRate = 115200;
+        dcb.ByteSize = 8;
+        dcb.Parity = 0;
+        dcb.StopBits = 0;
+        if (!SetCommState(handle, ref dcb))
+            throw new InvalidDataException($"SetCommState failed: {Marshal.GetLastWin32Error()}");
+        var readback = new Dcb { DCBlength = (uint)Marshal.SizeOf<Dcb>() };
+        if (!GetCommState(handle, ref readback) || readback.BaudRate != 115200 || readback.ByteSize != 8)
+            throw new InvalidDataException("GetCommState readback mismatch");
+        var timeouts = new CommTimeouts { ReadTotalTimeoutConstant = 2000, WriteTotalTimeoutConstant = 2000 };
+        if (!SetCommTimeouts(handle, ref timeouts))
+            throw new InvalidDataException($"SetCommTimeouts failed: {Marshal.GetLastWin32Error()}");
+    }
+}
+
 

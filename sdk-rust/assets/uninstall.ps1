@@ -1,4 +1,4 @@
-﻿# 脚本职责：执行 sdk-rust\assets\uninstall.ps1 对应的驱动构建、安装、卸载或设备维护流程。
+﻿# 脚本职责：执行 installer\uninstall.ps1 对应的驱动构建、安装、卸载或设备维护流程。
 
 [CmdletBinding()]
 param(
@@ -9,18 +9,10 @@ param(
 
 # 变量 $ErrorActionPreference：保存当前处理步骤所需的中间值。
 $ErrorActionPreference = 'Stop'
-# 变量 $ToolService：保存对应的系统资源或同步对象句柄。
 $ToolService = 'com-tool'
-# 变量 $VirtualService：保存对应的系统资源或同步对象句柄。
 $VirtualService = 'com-virtual'
-# 变量 $LegacyMonitorService：保存对应的系统资源或同步对象句柄。
-$LegacyMonitorService = 'com-monitor'
-# 变量 $LegacyVirtualPortService：保存对应的系统资源或同步对象句柄。
-$LegacyVirtualPortService = 'com-virtual-port'
-# 变量 $PortsClassKey：保存名称、路径或文本配置值。
 $PortsClassKey =
     'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E978-E325-11CE-BFC1-08002BE10318}'
-# 变量 $ClaimsKey：保存名称、路径或文本配置值。
 $ClaimsKey = 'HKLM:\SOFTWARE\laolaolulu.serialport\ComDbClaims'
 
 # 函数 Set-ChineseConsoleFont：更新对应配置或运行状态。
@@ -146,13 +138,10 @@ function Get-PortsUpperFilters {
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 }
 
-# 函数 Get-SuiteDevices：查询并返回对应状态或标识值。
 function Get-SuiteDevices {
     return @(Get-PnpDevice -ErrorAction Stop |
         Where-Object {
             $_.InstanceId -like 'ROOT\COMVIRTUAL_BUS*' -or
-            $_.InstanceId -like 'ROOT\DEVGEN\COMVIRTUAL_BUS*' -or
-            $_.InstanceId -like 'ROOT\COM-TOOL_VIRTUAL_SERIAL_BUS*' -or
             $_.InstanceId -like 'COMVIRTUAL\PORT*'
         })
 }
@@ -405,8 +394,7 @@ function Update-DetachedPorts {
         try {
             $stack = (Get-PnpDeviceProperty -InstanceId $id -KeyName DEVPKEY_Device_Stack -ErrorAction Stop).Data
             if (-not $stack) { throw '驱动栈为空' }
-            if ($stack -notcontains "\Driver\$ToolService" -and
-                $stack -notcontains "\Driver\$LegacyMonitorService") { continue }
+            if ($stack -notcontains "\Driver\$ToolService") { continue }
             if (-not $RestartPorts) {
                 Write-Warning "$id 仍挂载监控驱动，请重新插拔设备或使用 -RestartPorts。"
                 continue
@@ -521,28 +509,33 @@ if (-not (Test-Administrator)) {
 
 Write-Host 'Uninstalling the laolaolulu.serialport driver suite... (正在卸载 laolaolulu.serialport 驱动套件...)'
 # 变量 $RestartRequired：记录对应条件或生命周期状态。
-# 取消等待中的手动安装，避免卸载后下次登录又重新安装。
+# 取消等待中的手动安装，避免卸载后下次登录又重新安装，同时清理暂存目录。
 if (-not $NonInteractive) {
     $resumeKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
     if ((Test-Path -LiteralPath $resumeKey) -and
         ((Get-Item -LiteralPath $resumeKey).GetValueNames() -contains 'SerialPortHelperResume')) {
+        $resumeCmd = (Get-Item -LiteralPath $resumeKey).GetValue('SerialPortHelperResume')
         Remove-ItemProperty -LiteralPath $resumeKey -Name SerialPortHelperResume
+        $programFiles = [Environment]::GetFolderPath('ProgramFiles')
+        if ($resumeCmd -match '-File "([^"]+\\install\.ps1)"') {
+            $stageDir = Split-Path -Parent $Matches[1]
+            if ((Split-Path -Parent $stageDir) -eq $programFiles -and
+                (Split-Path -Leaf $stageDir) -match '^SerialPortHelper-[0-9a-f]{32}$' -and
+                (Test-Path -LiteralPath $stageDir) -and
+                -not ((Get-Item -LiteralPath $stageDir).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
         Write-Host '已取消重启后继续安装。'
     }
 }
 $RestartRequired = $false
-# 变量 $HadMonitorState：保存当前请求、上下文或配置状态。
 $HadMonitorState =
     (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$ToolService") -or
-    (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$LegacyMonitorService")
-# 变量 $HadMonitorState：保存当前请求、上下文或配置状态。
-$HadMonitorState = $HadMonitorState -or [bool](Get-PortsUpperFilters |
-    Where-Object {
-        [string]::Equals($_, $ToolService,
-            [StringComparison]::OrdinalIgnoreCase) -or
-        [string]::Equals($_, $LegacyMonitorService,
-            [StringComparison]::OrdinalIgnoreCase)
-    })
+    [bool](Get-PortsUpperFilters |
+        Where-Object {
+            [string]::Equals($_, $ToolService, [StringComparison]::OrdinalIgnoreCase)
+        })
 
 if (Remove-ConfiguredVirtualPorts) {
     Write-Warning '控制接口清理未完成，将通过 PnP 移除设备并复查。'
@@ -570,14 +563,9 @@ if (Remove-PnpDevices -Devices $RootDevices `
     $RestartRequired = $true
 }
 
-# 变量 $Existing：保存当前处理步骤所需的中间值。
 $Existing = Get-PortsUpperFilters
-# 变量 $Remaining：保存当前处理步骤所需的中间值。
 $Remaining = @($Existing | Where-Object {
-        -not [string]::Equals($_, $ToolService,
-            [StringComparison]::OrdinalIgnoreCase) -and
-        -not [string]::Equals($_, $LegacyMonitorService,
-            [StringComparison]::OrdinalIgnoreCase)
+        -not [string]::Equals($_, $ToolService, [StringComparison]::OrdinalIgnoreCase)
     })
 if ($Remaining.Count -eq 0) {
     Remove-ItemProperty -Path $PortsClassKey -Name UpperFilters `
@@ -591,19 +579,12 @@ if ($HadMonitorState -and (Update-DetachedPorts)) {
     $RestartRequired = $true
 }
 
-if (Remove-DriverStorePackages -OriginalNames @(
-        'com_virtual.inf', 'com_tool.inf',
-        'com_monitor.inf', 'com_virtual_port.inf',
-        'com_virtual_bus.inf')) {
-    # 变量 $RestartRequired：记录对应条件或生命周期状态。
+if (Remove-DriverStorePackages -OriginalNames @('com_virtual.inf', 'com_tool.inf')) {
     $RestartRequired = $true
 }
 
-foreach ($Service in @(
-        $VirtualService, $ToolService,
-        $LegacyVirtualPortService, $LegacyMonitorService)) {
+foreach ($Service in @($VirtualService, $ToolService)) {
     if (Remove-ServiceEntry -Name $Service) {
-        # 变量 $RestartRequired：记录对应条件或生命周期状态。
         $RestartRequired = $true
     }
 }
@@ -617,12 +598,12 @@ if (@(Get-SuiteDevices).Count -ne 0) {
 }
 
 function Test-CurrentBootTestSigning {
-    if (-not ('SerialPortHelperInstaller.CodeIntegrity' -as [type])) {
+    if (-not ('SerialPortHelperUninstaller.CodeIntegrity' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
-namespace SerialPortHelperInstaller
+namespace SerialPortHelperUninstaller
 {
     public static class CodeIntegrity
     {
@@ -657,7 +638,7 @@ namespace SerialPortHelperInstaller
 }
 '@
     }
-    return [SerialPortHelperInstaller.CodeIntegrity]::IsTestSigningEnabled()
+    return [SerialPortHelperUninstaller.CodeIntegrity]::IsTestSigningEnabled()
 }
 
 $ExitCode = 0
@@ -682,9 +663,11 @@ if (-not $NonInteractive) {
                 }
                 $ExitCode = 3010
                 Write-Host '已设置关闭测试签名。请保存工作，重启 Windows 后将恢复正常模式。'
-            } else {
+            } elseif (-not $RestartRequired) {
                 $SkipRestartPrompt = $true
                 Write-Host '保留测试签名设置，不立即重启。'
+            } else {
+                Write-Host '保留测试签名设置，但卸载驱动仍需要重启 Windows。'
             }
         }
     } catch {

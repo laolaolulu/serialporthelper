@@ -199,23 +199,37 @@ impl PortRegistry {
     }
 
     /// 把端口切换为 Removing，并返回本次实例标识。
-    // 函数 begin_remove：封装对应处理步骤，并集中管理其状态与错误边界。
     pub unsafe fn begin_remove(&self, port: u16) -> Result<u64, NTSTATUS> {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return Err(STATUS_INVALID_PARAMETER);
         }
         unsafe { self.acquire() };
-        // 局部变量 record：保存当前处理的二进制数据或缓冲区。
         let record = unsafe { &mut (*self.0.get()).ports[port as usize] };
         if record.state == PortState::Empty as u8 {
             unsafe { self.release() };
             return Err(STATUS_NOT_FOUND);
         }
         record.state = PortState::Removing as u8;
-        // 局部变量 instance_id：保存当前对象的编号、位置或唯一标识。
         let instance_id = record.instance_id;
         unsafe { self.release() };
         Ok(instance_id)
+    }
+
+    /// 原子选取下一个尚未处于 Removing 的虚拟端口并切换为 Removing，用于批量清空全部虚拟串口。
+    pub unsafe fn begin_remove_next(&self) -> Option<(u16, u64)> {
+        unsafe { self.acquire() };
+        let ports = unsafe { &mut (*self.0.get()).ports };
+        for port in 1..=MAX_PORTS as u16 {
+            let record = &mut ports[port as usize];
+            if record.state != PortState::Empty as u8 && record.state != PortState::Removing as u8 {
+                record.state = PortState::Removing as u8;
+                let instance_id = record.instance_id;
+                unsafe { self.release() };
+                return Some((port, instance_id));
+            }
+        }
+        unsafe { self.release() };
+        None
     }
 
     /// 清空仍属于指定实例的槽位，避免旧移除回调误删新实例。

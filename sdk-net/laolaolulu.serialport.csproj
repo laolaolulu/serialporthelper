@@ -23,7 +23,6 @@
     <None Remove="examples\**\*" />
     <EmbeddedResource Include="DriverAssets\install.ps1" LogicalName="Laolaolulu.SerialPort.DriverAssets.install.ps1" />
     <EmbeddedResource Include="DriverAssets\uninstall.ps1" LogicalName="Laolaolulu.SerialPort.DriverAssets.uninstall.ps1" />
-    <EmbeddedResource Include="DriverAssets\restart-ports.ps1" LogicalName="Laolaolulu.SerialPort.DriverAssets.restart-ports.ps1" />
     <EmbeddedResource Include="DriverAssets\WDRLocalTestCert.cer" LogicalName="Laolaolulu.SerialPort.DriverAssets.WDRLocalTestCert.cer" />
     <EmbeddedResource Include="DriverAssets\com_tool.inf" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_tool.inf" />
     <EmbeddedResource Include="DriverAssets\com_tool.sys" LogicalName="Laolaolulu.SerialPort.DriverAssets.com_tool.sys" />

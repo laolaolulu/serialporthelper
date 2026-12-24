@@ -321,8 +321,9 @@ SDK 会自动按驱动允许的最大帧大小分片，并为同一次写入分�
 ### 4.6 删除虚拟串口
 
 ```csharp
-// 删除 COM20；已打开的句柄和挂起 I/O 会由 PnP 删除流程取消
+// 删除指定虚拟串口 COM20；不传参数则删除全部虚拟串口
 session.VirtualPorts.RemovePort(20);
+session.VirtualPorts.RemovePort();
 ```
 
 生产代码建议在 `finally` 中删除由本进程创建的端口：

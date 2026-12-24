@@ -118,9 +118,8 @@ pub struct AddPortResult {
 /// REMOVE_PORT IOCTL 的输入。
 #[repr(C)]
 #[derive(Clone, Copy)]
-// 结构体 RemovePortRequest：集中表达该模块中的相关数据和行为。
 pub struct RemovePortRequest {
-    /// 要删除的端口编号。
+    /// 要删除的端口编号；为 0 时删除全部虚拟串口，否则必须位于 1 到 256。
     pub port: u16,
     /// 显式清零的结构对齐字段。
     pub reserved: u16,

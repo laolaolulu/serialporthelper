@@ -3,8 +3,8 @@
 /sdk-net/obj/
 /sdk-net/examples/bin/
 /sdk-net/examples/obj/
-/sdk-net.tests/bin/
-/sdk-net.tests/obj/
+/tests/SerialChecks/bin/
+/tests/SerialChecks/obj/
 /sdk-rust/target/
 /sdk-rust/Cargo.lock
 

@@ -18,11 +18,9 @@ $Destinations = @(
     (Join-Path $RepositoryRoot 'sdk-net\DriverAssets'),
     (Join-Path $RepositoryRoot 'sdk-rust\assets')
 )
-# 变量 $RelativeFiles：保存当前处理步骤所需的中间值。
 $RelativeFiles = @(
     'install.ps1',
     'uninstall.ps1',
-    'restart-ports.ps1',
     'WDRLocalTestCert.cer',
     'com_tool.inf',
     'com_tool.sys',
@@ -31,40 +29,28 @@ $RelativeFiles = @(
     'com_virtual.sys',
     'com_virtual.cat'
 )
-# 变量 $ObsoleteFiles：保存当前处理步骤所需的中间值。
-$ObsoleteFiles = @(
-    'driver-test.cer',
-    'com_monitor.inf', 'com_monitor.sys', 'com_monitor.cat',
-    'com_virtual_bus.inf', 'com_virtual_bus.cat',
-    'com_virtual_port.inf', 'com_virtual_port.sys', 'com_virtual_port.cat'
-)
 
 foreach ($Relative in $RelativeFiles) {
-    # 变量 $Source：保存当前处理步骤所需的中间值。
     $Source = Join-Path $PackageRoot $Relative
     if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) {
         throw "Required unified SDK asset is missing: $Source"
     }
 }
 
-# 变量 $Catalogs：保存当前处理步骤所需的中间值。
 $Catalogs = $RelativeFiles |
     Where-Object { $_ -like '*.cat' } |
     ForEach-Object { Join-Path $PackageRoot $_ }
-# 变量 $Signatures：保存当前处理步骤所需的中间值。
 $Signatures = @($Catalogs | ForEach-Object {
         Get-AuthenticodeSignature -LiteralPath $_
     })
 if ($Signatures | Where-Object { -not $_.SignerCertificate }) {
     throw 'Every embedded driver catalog must be signed.'
 }
-# 变量 $Thumbprints：保存当前处理步骤所需的中间值。
 $Thumbprints = @(
     $Signatures.SignerCertificate.Thumbprint | Sort-Object -Unique)
 if ($Thumbprints.Count -ne 1) {
     throw 'Embedded driver catalogs do not share one signer.'
 }
-# 变量 $Certificate：保存当前处理步骤所需的中间值。
 $Certificate =
     [Security.Cryptography.X509Certificates.X509Certificate2]::new(
         (Join-Path $PackageRoot 'WDRLocalTestCert.cer'))
@@ -77,10 +63,6 @@ foreach ($Destination in $Destinations) {
     if (Get-ChildItem -LiteralPath $Destination -Recurse -Filter '*.pfx' `
             -ErrorAction SilentlyContinue) {
         throw "SDK asset directory contains forbidden private-key material: $Destination"
-    }
-    foreach ($Relative in $ObsoleteFiles) {
-        Remove-Item -LiteralPath (Join-Path $Destination $Relative) -Force `
-            -ErrorAction SilentlyContinue
     }
     foreach ($Relative in $RelativeFiles) {
         # 变量 $Source：保存当前处理步骤所需的中间值。

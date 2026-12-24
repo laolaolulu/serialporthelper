@@ -344,7 +344,6 @@ public sealed class SerialPortHelperSession : IAsyncDisposable, IDisposable
         string[] assets = [
             "install.ps1",
             "uninstall.ps1",
-            "restart-ports.ps1",
             "WDRLocalTestCert.cer",
             "com_tool.inf",
             "com_tool.sys",

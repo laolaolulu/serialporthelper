@@ -336,8 +336,9 @@ use laolaolulu_serialport::{Options, Session};
 let session = Session::initialize(Options::default())?;
 let port = session.virtual_ports().create_port(None)?;
 
-// 删除虚拟端口，PnP 流程会取消该端口的打开句柄和挂起 I/O
-session.virtual_ports().remove_port(port.port)?;
+// 删除指定虚拟端口；传入 None 时删除所有虚拟端口
+session.virtual_ports().remove_port(Some(port.port))?;
+session.virtual_ports().remove_port(None)?;
 # Ok::<(), laolaolulu_serialport::Error>(())
 ```
 
@@ -400,7 +401,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 先停止监控，再删除动态虚拟端口
     session.monitor().remove_port(&port.name())?;
-    session.virtual_ports().remove_port(port.port)?;
+    session.virtual_ports().remove_port(Some(port.port))?;
     Ok(())
 }
 ```

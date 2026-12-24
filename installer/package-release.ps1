@@ -31,7 +31,6 @@ $RelativeFiles = @(
     'WDRLocalTestCert.cer',
     'install.cmd', 'install.ps1',
     'uninstall.cmd', 'uninstall.ps1',
-    'restart-ports.ps1',
     'README.md'
 )
 foreach ($Relative in $RelativeFiles) {
