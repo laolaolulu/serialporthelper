@@ -4,7 +4,7 @@ use crate::{
     error::{Error, ErrorKind, Result},
     event::{Event, parse_events},
     native::*,
-    wide,
+    read_utf16, wide,
 };
 use std::{
     collections::VecDeque,
@@ -318,17 +318,6 @@ fn normalize_port(name: &str) -> Result<String> {
     Ok(value)
 }
 
-fn read_utf16(bytes: &[u8]) -> Result<String> {
-    if !bytes.len().is_multiple_of(2) {
-        return Err(Error::new(ErrorKind::Protocol, "unaligned UTF-16 field"));
-    }
-    let words: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .take_while(|value| *value != 0)
-        .collect();
-    String::from_utf16(&words).map_err(|_| Error::new(ErrorKind::Protocol, "invalid UTF-16 field"))
-}
 
 #[cfg(test)]
 mod tests {
