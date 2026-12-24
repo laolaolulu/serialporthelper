@@ -65,8 +65,8 @@ jobs:
 
       - name: Set up Rust release tools
         run: |
-          rustup toolchain install 1.95.0 --profile minimal
-          rustup default 1.95.0
+          rustup toolchain install stable --profile minimal
+          rustup default stable
           if ($LASTEXITCODE -ne 0) { throw 'Driver toolchain setup failed' }
           rustup target add x86_64-pc-windows-msvc
 

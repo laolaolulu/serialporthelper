@@ -8,13 +8,19 @@
 /sdk-rust/target/
 /sdk-rust/Cargo.lock
 
+# Generated driver packages and synced SDK assets (rebuilt via driver/sign-test.ps1 or CI).
+/installer/com_tool.sys
+/installer/com_tool.inf
+/installer/com_tool.cat
+/installer/com_virtual.sys
+/installer/com_virtual.inf
+/installer/com_virtual.cat
+/installer/WDRLocalTestCert.cer
+/sdk-net/DriverAssets/
+/sdk-rust/assets/
+
 # Private keys and certificate bundles must never be committed.
 *.pfx
 *.p12
 *.pvk
 *.key
-
-# 自动测试证书只包含公钥，供安装器和 SDK 信任对应的已签名驱动包。
-!/installer/WDRLocalTestCert.cer
-!/sdk-net/DriverAssets/WDRLocalTestCert.cer
-!/sdk-rust/assets/WDRLocalTestCert.cer

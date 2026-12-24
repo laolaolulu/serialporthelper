@@ -77,7 +77,8 @@ function Get-BitLockerVolume {
     if ($fallback -eq 'missing') { throw 'Unavailable' }
     return [pscustomobject]@{VolumeStatus=$fallback; ProtectionStatus='Off'}
 }
-foreach ($folder in 'installer','sdk-net/DriverAssets','sdk-rust/assets') {
+$folders = @('installer') + (@('sdk-net/DriverAssets','sdk-rust/assets') | Where-Object { Test-Path "$PSScriptRoot/../$_/install.ps1" })
+foreach ($folder in $folders) {
     $source = Get-Content "$PSScriptRoot/../$folder/install.ps1" -Raw -Encoding UTF8
     $null = [scriptblock]::Create($source)
     $start = $source.IndexOf('function Get-SystemDriveEncryptionState')

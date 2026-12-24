@@ -9,7 +9,8 @@ function Start-Sleep {}
 function Get-PnpDevice { if ($case -ne 'empty'){[pscustomobject]@{InstanceId='test';Status='OK';ConfigManagerErrorCode=0}} }
 function Get-PnpDeviceProperty { [pscustomobject]@{Data=$(if ($case -eq 'other'){'\Driver\serial'}else{'\Driver\com-tool'})} }
 function pnputil.exe { $script:calls++; $script:LASTEXITCODE=$script:pnpResult }
-foreach($file in 'installer/uninstall.ps1','sdk-net/DriverAssets/uninstall.ps1','sdk-rust/assets/uninstall.ps1'){
+$files = @('installer/uninstall.ps1') + (@('sdk-net/DriverAssets/uninstall.ps1','sdk-rust/assets/uninstall.ps1') | Where-Object { Test-Path "$root/$_" })
+foreach($file in $files){
  $s=Get-Content "$root/$file" -Raw -Encoding UTF8
  foreach($pair in @('QUERY_PORTS','QueryPorts'),@('REMOVE_PORT','RemovePort')){
    if($abi -notmatch ("IOCTL_{0}: u32 = ctl_code\(FILE_DEVICE_COM_VIRTUAL, (0x[0-9a-f]+)," -f $pair[0])){ throw 'Missing ABI definition' }

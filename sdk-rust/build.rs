@@ -21,7 +21,7 @@ fn main() {
         let path = PathBuf::from("assets").join(name);
         let metadata = fs::metadata(&path).unwrap_or_else(|_| {
             panic!(
-                "required embedded driver asset is missing: {}",
+                "required embedded driver asset is missing: {} (run `cd driver && cargo make sign-test` first)",
                 path.display()
             )
         });
