@@ -261,24 +261,37 @@ pub(crate) fn install_elevated(force_reinstall: bool) -> Result<u32> {
             ""
         },
     );
-    let file = wide("powershell.exe");
+    let result = run_elevated(&parameters, SW_SHOWNORMAL, ErrorKind::InstallFailed);
+    let _ = fs::remove_dir_all(&directory);
+    result
+}
+
+/// Run only the system PowerShell executable and wait for the helper result.
+pub(crate) fn run_elevated(parameters: &str, show: i32, error_kind: ErrorKind) -> Result<u32> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut system = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(system.as_mut_ptr(), system.len() as u32) } as usize;
+    if len == 0 || len >= system.len() {
+        return Err(Error::last(error_kind, "GetSystemDirectoryW"));
+    }
+    let mut file = system[..len].to_vec();
+    file.extend(wide(r"\WindowsPowerShell\v1.0\powershell.exe"));
     let verb = wide("runas");
-    let parameters = wide(&parameters);
+    let parameters = wide(parameters);
     let mut execute: SHELLEXECUTEINFOW = unsafe { zeroed() };
     execute.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
     execute.fMask = SEE_MASK_NOCLOSEPROCESS;
     execute.lpVerb = verb.as_ptr();
     execute.lpFile = file.as_ptr();
     execute.lpParameters = parameters.as_ptr();
-    execute.nShow = SW_SHOWNORMAL;
+    execute.nShow = show;
     if unsafe { ShellExecuteExW(&mut execute) } == 0 {
         let error = unsafe { GetLastError() };
-        let _ = fs::remove_dir_all(&directory);
         return Err(Error::win32(
             if error == ERROR_CANCELLED {
                 ErrorKind::ElevationCancelled
             } else {
-                ErrorKind::InstallFailed
+                error_kind
             },
             "ShellExecuteExW",
             error,
@@ -288,9 +301,8 @@ pub(crate) fn install_elevated(force_reinstall: bool) -> Result<u32> {
     let mut exit_code = 0u32;
     let got_code = unsafe { GetExitCodeProcess(execute.hProcess, &mut exit_code) };
     unsafe { CloseHandle(execute.hProcess) };
-    let _ = fs::remove_dir_all(&directory);
     if got_code == 0 {
-        return Err(Error::last(ErrorKind::InstallFailed, "GetExitCodeProcess"));
+        return Err(Error::last(error_kind, "GetExitCodeProcess"));
     }
     Ok(exit_code)
 }

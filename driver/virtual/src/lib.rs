@@ -46,6 +46,7 @@ wdf_size_const!(WDF_REQUEST_SEND_OPTIONS_SIZE, WDF_REQUEST_SEND_OPTIONS);
 pub struct PortFdoContext {
     port: u16,
     map_created: u8,
+    name_timer: wdk_sys::WDFTIMER,
 }
 com_support::declare_context_type!(PortFdoContext);
 
@@ -139,6 +140,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     let mut pnp_callbacks = WDF_PNPPOWER_EVENT_CALLBACKS {
         Size: WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,
         EvtDeviceSelfManagedIoInit: Some(evt_self_managed_io_start),
+        EvtDeviceSelfManagedIoSuspend: Some(evt_suspend_name_check),
         EvtDeviceSelfManagedIoRestart: Some(evt_self_managed_io_start),
         ..WDF_PNPPOWER_EVENT_CALLBACKS::default()
     };
@@ -245,6 +247,28 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         record_port_diagnostic("ComVirtualStatus", status as u32);
         return status;
     }
+    // The Ports class installer can overwrite FriendlyName after START_DEVICE.
+    // Use a device-owned passive timer so property access never runs at DISPATCH_LEVEL.
+    let mut config = wdk_sys::WDF_TIMER_CONFIG {
+        Size: core::mem::size_of::<wdk_sys::WDF_TIMER_CONFIG>() as u32,
+        EvtTimerFunc: Some(evt_check_friendly_name),
+        AutomaticSerialization: 0,
+        ..Default::default()
+    };
+    let mut attrs = ObjectAttributes::new(null_mut());
+    attrs.parent_object = device as WDFOBJECT;
+    attrs.execution_level = wdk_sys::_WDF_EXECUTION_LEVEL::WdfExecutionLevelPassive;
+    let mut timer: wdk_sys::WDFTIMER = null_mut();
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfTimerCreate, &mut config, attrs.as_wdf(), &mut timer,
+        )
+    };
+    if nt_success(status) {
+        unsafe { (*get_port_fdo_context(device as WDFOBJECT)).name_timer = timer };
+    } else {
+        record_port_diagnostic("ComVirtualNameTimerStatus", status as u32);
+    }
     record_port_diagnostic("ComVirtualStage", 8);
     STATUS_SUCCESS
 }
@@ -255,6 +279,11 @@ extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
     let port = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).port };
     let name_status = unsafe { write_friendly_name(device, port) };
     record_port_diagnostic("ComVirtualFriendlyNameStatus", name_status as u32);
+    let timer = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).name_timer };
+    if !timer.is_null() {
+        // Relative WDF due time in 100 ns units, after the class installer returns.
+        let _ = unsafe { call_unsafe_wdf_function_binding!(WdfTimerStart, timer, -20_000_000i64) };
+    }
     // A display-name failure must not disable an otherwise usable serial port.
     let status = notify_bus_ready(device);
     record_port_diagnostic("ComVirtualStatus", status as u32);
@@ -265,7 +294,23 @@ extern "C" fn evt_self_managed_io_start(device: WDFDEVICE) -> NTSTATUS {
     status
 }
 
-/// 写入设备友好名称，便于设备管理器显示 COM 号。
+/// Drain pending property access before the device leaves D0 or is removed.
+extern "C" fn evt_suspend_name_check(device: WDFDEVICE) -> NTSTATUS {
+    let timer = unsafe { (*get_port_fdo_context(device as WDFOBJECT)).name_timer };
+    if !timer.is_null() {
+        let _ = unsafe { call_unsafe_wdf_function_binding!(WdfTimerStop, timer, 1) };
+    }
+    STATUS_SUCCESS
+}
+
+/// Reconcile the displayed COM number after the Ports installer runs.
+extern "C" fn evt_check_friendly_name(timer: wdk_sys::WDFTIMER) {
+    let device = unsafe { call_unsafe_wdf_function_binding!(WdfTimerGetParentObject, timer) };
+    let port = unsafe { (*get_port_fdo_context(device)).port };
+    let status = unsafe { write_friendly_name(device.cast(), port) };
+    record_port_diagnostic("ComVirtualNameCheckStatus", status as u32);
+}
+
 // 函数 write_friendly_name：编码或写入目标数据结构。
 unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     // 局部变量 pdo：保存当前处理步骤所需的中间值。
@@ -286,6 +331,24 @@ unsafe fn write_friendly_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
         .iter()
         .position(|character| *character == 0)
         .unwrap_or(friendly_name.len() - 1);
+    let mut current = [0u16; 64];
+    let mut bytes = 0;
+    let mut kind = 0;
+    let status = unsafe {
+        wdk_sys::ntddk::IoGetDevicePropertyData(
+            pdo,
+            &DEVPKEY_DEVICE_FRIENDLY_NAME,
+            0,
+            0,
+            core::mem::size_of_val(&current) as u32,
+            current.as_mut_ptr().cast(),
+            &mut bytes,
+            &mut kind,
+        )
+    };
+    if nt_success(status) && kind == DEVPROP_TYPE_STRING && current == friendly_name {
+        return STATUS_SUCCESS;
+    }
     unsafe {
         wdk_sys::ntddk::IoSetDevicePropertyData(
             pdo,

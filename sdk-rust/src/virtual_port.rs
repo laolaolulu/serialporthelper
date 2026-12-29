@@ -157,7 +157,7 @@ impl VirtualPorts {
 
     pub fn create_port(&self, requested: Option<u16>) -> Result<VirtualPortInfo> {
         let requested_port = requested.map(validate_port).transpose()?.unwrap_or(0);
-        let mut claim = if requested_port == 0 {
+        let claim = if requested_port == 0 {
             com_db::ClaimResult::AlreadyClaimed
         } else {
             com_db::claim(requested_port)?
@@ -183,23 +183,13 @@ impl VirtualPorts {
                 "driver returned COM{assigned} after COM{requested_port} was requested"
             )));
         }
-        let finalize = (|| -> Result<()> {
-            if requested_port == 0 {
-                claim = com_db::claim(assigned)?;
+        if requested_port == 0 {
+            if let Err(err) = com_db::claim(assigned) {
+                let mut remove_input = [0u8; 4];
+                remove_input[..2].copy_from_slice(&assigned.to_le_bytes());
+                let _ = ioctl(self.handle, IOCTL_REMOVE_PORT, Some(&remove_input), None);
+                return Err(err);
             }
-            if claim == com_db::ClaimResult::NewlyClaimed {
-                com_db::mark_owned(assigned)?;
-            }
-            Ok(())
-        })();
-        if let Err(err) = finalize {
-            let mut remove_input = [0u8; 4];
-            remove_input[..2].copy_from_slice(&assigned.to_le_bytes());
-            let _ = ioctl(self.handle, IOCTL_REMOVE_PORT, Some(&remove_input), None);
-            if claim == com_db::ClaimResult::NewlyClaimed {
-                com_db::rollback_new_claim(assigned);
-            }
-            return Err(err);
         }
         Ok(VirtualPortInfo {
             port: assigned,
