@@ -40,6 +40,7 @@ static DEVICE_ADD_COUNT: AtomicU32 = AtomicU32::new(0);
 pub struct ChildContext {
     pub port: u16,
     pub port_name_seeded: AtomicU8,
+    pub removed: AtomicU8,
     pub instance_id: u64,
     pub rx_memory: WDFMEMORY,
     pub rx_buffer: *mut u8,

@@ -584,7 +584,12 @@ unsafe fn ioctl_remove(request: WDFREQUEST, input_size: usize) {
     };
     if input.port == 0 {
         let mut final_status = STATUS_SUCCESS;
-        while let Some((port, instance_id)) = unsafe { crate::registry::PORTS.begin_remove_next() } {
+        while let Some((port, instance_id, child)) =
+            unsafe { crate::registry::PORTS.begin_remove_next() }
+        {
+            if let Some(child_ref) = child {
+                unsafe { crate::child::abort_for_removal(child_ref.0) };
+            }
             let mut description = ChildIdentification::new(port, instance_id);
             let status = unsafe {
                 call_unsafe_wdf_function_binding!(
@@ -600,13 +605,16 @@ unsafe fn ioctl_remove(request: WDFREQUEST, input_size: usize) {
         complete(request, final_status, 0);
         return;
     }
-    let instance_id = match unsafe { crate::registry::PORTS.begin_remove(input.port) } {
+    let (instance_id, child) = match unsafe { crate::registry::PORTS.begin_remove(input.port) } {
         Ok(value) => value,
         Err(status) => {
             complete(request, status, 0);
             return;
         }
     };
+    if let Some(child_ref) = child {
+        unsafe { crate::child::abort_for_removal(child_ref.0) };
+    }
     let mut description = ChildIdentification::new(input.port, instance_id);
     let status = unsafe {
         call_unsafe_wdf_function_binding!(

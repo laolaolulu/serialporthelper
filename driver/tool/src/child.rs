@@ -11,12 +11,12 @@ use wdk_sys::{
     _POOL_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, IRP_MJ_PNP,
     IRP_MN_QUERY_BUS_INFORMATION, IRP_MN_QUERY_DEVICE_TEXT, IRP_MN_QUERY_RESOURCE_REQUIREMENTS,
     IRP_MN_QUERY_RESOURCES, KEY_SET_VALUE, NTSTATUS, PASSIVE_LEVEL, PIRP, PLUGPLAY_REGKEY_DEVICE,
-    PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_BUSY, STATUS_INVALID_DEVICE_REQUEST,
-    STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES, STATUS_SUCCESS,
-    WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER, WDF_DEVICE_PNP_CAPABILITIES,
-    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE,
-    WDFDEVICE_INIT, WDFFILEOBJECT, WDFKEY, WDFMEMORY, WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK,
-    call_unsafe_wdf_function_binding,
+    PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_CANCELLED, STATUS_DEVICE_BUSY,
+    STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES,
+    STATUS_SUCCESS, WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER, WDF_DEVICE_PNP_CAPABILITIES,
+    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES,
+    WDF_PNPPOWER_EVENT_CALLBACKS, WDFCHILDLIST, WDFDEVICE, WDFDEVICE_INIT, WDFFILEOBJECT, WDFKEY,
+    WDFMEMORY, WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK, call_unsafe_wdf_function_binding,
 };
 
 use crate::serial::*;
@@ -29,6 +29,10 @@ const RX_TAG: u32 = u32::from_be_bytes(*b"rxvC");
 const WDF_IO_QUEUE_CONFIG_SIZE: u32 = size_of::<WDF_IO_QUEUE_CONFIG>() as u32;
 // 常量或全局状态 WDF_FILEOBJECT_CONFIG_SIZE：保存长度、数量或容量限制。
 const WDF_FILEOBJECT_CONFIG_SIZE: u32 = size_of::<WDF_FILEOBJECT_CONFIG>() as u32;
+// 常量或全局状态 WDF_PNPPOWER_EVENT_CALLBACKS_SIZE：保存长度、数量或容量限制。
+const WDF_PNPPOWER_EVENT_CALLBACKS_SIZE: u32 = size_of::<WDF_PNPPOWER_EVENT_CALLBACKS>() as u32;
+// 常量或全局状态 STATUS_DEVICE_REMOVED：设备已移除时用于唤醒挂起串口请求的 NTSTATUS。
+const STATUS_DEVICE_REMOVED: NTSTATUS = 0xC000_02B6u32 as NTSTATUS;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -160,12 +164,26 @@ pub unsafe extern "C" fn evt_child_create(
         return status;
     }
 
+    // 注册自管理 I/O 冲刷回调，在设备被移除或意外移除时立刻结束所有挂起的读写和等待请求。
+    let mut pnp_callbacks = WDF_PNPPOWER_EVENT_CALLBACKS {
+        Size: WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,
+        EvtDeviceSelfManagedIoFlush: Some(evt_child_self_managed_io_flush),
+        ..WDF_PNPPOWER_EVENT_CALLBACKS::default()
+    };
+    unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceInitSetPnpPowerEventCallbacks,
+            child_init,
+            &mut pnp_callbacks,
+        );
+    }
+
     // 局部变量 file_config：保存当前请求、上下文或配置状态。
     let mut file_config = WDF_FILEOBJECT_CONFIG {
         Size: WDF_FILEOBJECT_CONFIG_SIZE,
         EvtDeviceFileCreate: Some(evt_child_file_create),
         EvtFileClose: Some(evt_child_file_close),
-        EvtFileCleanup: None,
+        EvtFileCleanup: Some(evt_child_file_cleanup),
         FileObjectClass: _WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCannotUseFsContexts,
         AutoForwardCleanupClose: 0,
     };
@@ -340,21 +358,61 @@ unsafe fn seed_pdo_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
     status
 }
 
+/// 标记子 PDO 进入移除状态并立即以 `STATUS_DEVICE_REMOVED` 结束所有挂起请求。
+// 函数 abort_for_removal：取消端口挂起请求，避免占用句柄卡死在 Removing 状态。
+pub unsafe fn abort_for_removal(device: WDFDEVICE) {
+    if device.is_null() {
+        return;
+    }
+    let context = unsafe { crate::get_child_context(device as WDFOBJECT) };
+    unsafe {
+        (*context).removed.store(1, Ordering::SeqCst);
+        crate::outbound::OUTBOUND.clear_port((*context).port);
+        drain_all_pending(context, STATUS_DEVICE_REMOVED);
+    }
+}
+
+// 函数 evt_child_self_managed_io_flush：设备移除/意外移除时冲刷全部挂起队列。
+extern "C" fn evt_child_self_managed_io_flush(device: WDFDEVICE) {
+    unsafe { abort_for_removal(device) };
+}
+
 // 函数 evt_child_file_create：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_child_file_create(device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
     unsafe {
         // 局部变量 context：保存名称、路径或文本配置值。
         let context = crate::get_child_context(device as WDFOBJECT);
+        if is_removed(context) {
+            complete(request, STATUS_DEVICE_REMOVED, 0);
+            return;
+        }
         crate::registry::PORTS.set_open((*context).port, true);
     }
     complete(request, STATUS_SUCCESS, 0);
 }
 
+// 函数 evt_child_file_cleanup：句柄关闭阶段立即取消该文件对象的全部挂起请求，防止 CloseHandle 阻塞。
+extern "C" fn evt_child_file_cleanup(file: WDFFILEOBJECT) {
+    if file.is_null() {
+        return;
+    }
+    unsafe {
+        let device = call_unsafe_wdf_function_binding!(WdfFileObjectGetDevice, file);
+        let context = crate::get_child_context(device as WDFOBJECT);
+        crate::registry::PORTS.set_open((*context).port, false);
+        drain_file_pending(context, file, STATUS_CANCELLED);
+        purge(
+            context,
+            SERIAL_PURGE_TXABORT
+                | SERIAL_PURGE_RXABORT
+                | SERIAL_PURGE_TXCLEAR
+                | SERIAL_PURGE_RXCLEAR,
+        );
+    }
+}
+
 // 函数 evt_child_file_close：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_child_file_close(file: WDFFILEOBJECT) {
-    // The function driver can complete CREATE locally. In that case the
-    // framework can forward CLOSE to this PDO without a lower-stack
-    // WDFFILEOBJECT. WdfFileObjectGetDevice requires a non-null handle.
     if file.is_null() {
         return;
     }
@@ -364,6 +422,7 @@ extern "C" fn evt_child_file_close(file: WDFFILEOBJECT) {
         // 局部变量 context：保存名称、路径或文本配置值。
         let context = crate::get_child_context(device as WDFOBJECT);
         crate::registry::PORTS.set_open((*context).port, false);
+        drain_file_pending(context, file, STATUS_CANCELLED);
         purge(
             context,
             SERIAL_PURGE_TXABORT
@@ -410,6 +469,7 @@ unsafe fn initialize_context(device: WDFDEVICE, port: u16, instance_id: u64) -> 
     unsafe {
         (*context).port = port;
         (*context).port_name_seeded = AtomicU8::new(0);
+        (*context).removed = AtomicU8::new(0);
         (*context).instance_id = instance_id;
         (*context).rx_memory = memory;
         (*context).rx_buffer = buffer.cast();
@@ -523,6 +583,10 @@ extern "C" fn evt_serial_write(queue: WDFQUEUE, request: WDFREQUEST, length: usi
         let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
         // 局部变量 context：保存名称、路径或文本配置值。
         let context = crate::get_child_context(device as WDFOBJECT);
+        if is_removed(context) {
+            complete(request, STATUS_DEVICE_REMOVED, 0);
+            return;
+        }
         // 局部变量 buffer：保存当前处理的二进制数据或缓冲区。
         let mut buffer: PVOID = null_mut();
         // 局部变量 status：保存操作返回的状态码或结果。
@@ -543,15 +607,7 @@ extern "C" fn evt_serial_write(queue: WDFQUEUE, request: WDFREQUEST, length: usi
             complete(request, STATUS_SUCCESS, length);
             crate::control::complete_pending_reads();
         } else if status == STATUS_DEVICE_BUSY {
-            // 局部变量 status：保存操作返回的状态码或结果。
-            let status = call_unsafe_wdf_function_binding!(
-                WdfRequestForwardToIoQueue,
-                request,
-                (*context).pending_writes,
-            );
-            if !nt_success(status) {
-                complete(request, status, 0);
-            }
+            forward_pending_or_fail_removed(context, (*context).pending_writes, request);
         } else {
             complete(request, status, 0);
         }
@@ -565,6 +621,10 @@ extern "C" fn evt_serial_read(queue: WDFQUEUE, request: WDFREQUEST, length: usiz
         let device = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
         // 局部变量 context：保存名称、路径或文本配置值。
         let context = crate::get_child_context(device as WDFOBJECT);
+        if is_removed(context) {
+            complete(request, STATUS_DEVICE_REMOVED, 0);
+            return;
+        }
         match complete_one_read(context, request, length) {
             STATUS_NO_MORE_ENTRIES => {
                 // 局部变量 timeouts：保存当前处理步骤所需的中间值。
@@ -576,15 +636,7 @@ extern "C" fn evt_serial_read(queue: WDFQUEUE, request: WDFREQUEST, length: usiz
                     complete(request, STATUS_SUCCESS, 0);
                     return;
                 }
-                // 局部变量 status：保存操作返回的状态码或结果。
-                let status = call_unsafe_wdf_function_binding!(
-                    WdfRequestForwardToIoQueue,
-                    request,
-                    (*context).pending_reads,
-                );
-                if !nt_success(status) {
-                    complete(request, status, 0);
-                }
+                forward_pending_or_fail_removed(context, (*context).pending_reads, request);
             }
             status if !nt_success(status) => complete(request, status, 0),
             _ => crate::control::complete_pending_writes(),
@@ -707,16 +759,8 @@ unsafe fn complete_pending_writes(context: *mut ChildContext) {
         let status =
             unsafe { crate::outbound::OUTBOUND.push((*context).port, input.cast(), length) };
         if status == STATUS_DEVICE_BUSY {
-            // 局部变量 requeue：保存对应的系统资源或同步对象句柄。
-            let requeue = unsafe {
-                call_unsafe_wdf_function_binding!(
-                    WdfRequestForwardToIoQueue,
-                    request,
-                    (*context).pending_writes,
-                )
-            };
-            if !nt_success(requeue) {
-                complete(request, requeue, 0);
+            unsafe {
+                forward_pending_or_fail_removed(context, (*context).pending_writes, request);
             }
             break;
         }
@@ -792,16 +836,8 @@ unsafe fn complete_pending_reads(context: *mut ChildContext) {
         // 局部变量 status：保存操作返回的状态码或结果。
         let status = unsafe { complete_one_read(context, request, length) };
         if status == STATUS_NO_MORE_ENTRIES {
-            // 局部变量 requeue：保存对应的系统资源或同步对象句柄。
-            let requeue = unsafe {
-                call_unsafe_wdf_function_binding!(
-                    WdfRequestForwardToIoQueue,
-                    request,
-                    (*context).pending_reads,
-                )
-            };
-            if !nt_success(requeue) {
-                complete(request, requeue, 0);
+            unsafe {
+                forward_pending_or_fail_removed(context, (*context).pending_reads, request);
             }
             break;
         }
@@ -857,18 +893,12 @@ extern "C" fn evt_serial_ioctl(
             }
             IOCTL_SERIAL_GET_WAIT_MASK => get_value(request, (*context).settings.wait_mask),
             IOCTL_SERIAL_WAIT_ON_MASK => {
-                if output_size < size_of::<u32>() {
+                if is_removed(context) {
+                    complete(request, STATUS_DEVICE_REMOVED, 0);
+                } else if output_size < size_of::<u32>() {
                     complete(request, STATUS_BUFFER_TOO_SMALL, 0);
                 } else {
-                    // 局部变量 status：保存操作返回的状态码或结果。
-                    let status = call_unsafe_wdf_function_binding!(
-                        WdfRequestForwardToIoQueue,
-                        request,
-                        (*context).pending_waits,
-                    );
-                    if !nt_success(status) {
-                        complete(request, status, 0);
-                    }
+                    forward_pending_or_fail_removed(context, (*context).pending_waits, request);
                 }
             }
             IOCTL_SERIAL_SET_DTR => {
@@ -1064,24 +1094,10 @@ unsafe fn purge(context: *mut ChildContext, mask: u32) {
         unsafe { crate::outbound::OUTBOUND.clear_port((*context).port) };
     }
     if mask & SERIAL_PURGE_RXABORT != 0 {
-        unsafe {
-            call_unsafe_wdf_function_binding!(
-                WdfIoQueuePurge,
-                (*context).pending_reads,
-                None,
-                null_mut(),
-            );
-        }
+        unsafe { drain_queue((*context).pending_reads, STATUS_CANCELLED) };
     }
     if mask & SERIAL_PURGE_TXABORT != 0 {
-        unsafe {
-            call_unsafe_wdf_function_binding!(
-                WdfIoQueuePurge,
-                (*context).pending_writes,
-                None,
-                null_mut(),
-            );
-        }
+        unsafe { drain_queue((*context).pending_writes, STATUS_CANCELLED) };
     }
     unsafe { complete_wait_with(context, 0) };
 }
@@ -1096,9 +1112,102 @@ unsafe fn rx_count(context: *mut ChildContext) -> u32 {
     count
 }
 
+// 函数 is_removed：检查子 PDO 是否已进入移除状态。
+#[inline]
+unsafe fn is_removed(context: *mut ChildContext) -> bool {
+    unsafe { (*context).removed.load(Ordering::SeqCst) != 0 }
+}
+
+// 函数 forward_pending_or_fail_removed：无竞争地将请求挂入手动队列，若并发移除则立刻完成。
+unsafe fn forward_pending_or_fail_removed(
+    context: *mut ChildContext,
+    queue: WDFQUEUE,
+    request: WDFREQUEST,
+) {
+    if unsafe { is_removed(context) } {
+        complete(request, STATUS_DEVICE_REMOVED, 0);
+        return;
+    }
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(WdfRequestForwardToIoQueue, request, queue)
+    };
+    if !nt_success(status) {
+        complete(request, status, 0);
+        return;
+    }
+    if unsafe { is_removed(context) } {
+        unsafe { drain_queue(queue, STATUS_DEVICE_REMOVED) };
+    }
+}
+
+// 函数 drain_all_pending：清空三个手动队列中的全部挂起请求。
+unsafe fn drain_all_pending(context: *mut ChildContext, status: NTSTATUS) {
+    for queue in unsafe {
+        [
+            (*context).pending_reads,
+            (*context).pending_writes,
+            (*context).pending_waits,
+        ]
+    } {
+        unsafe { drain_queue(queue, status) };
+    }
+}
+
+// 函数 drain_queue：取出指定手动队列中的所有请求并以给定状态完成。
+unsafe fn drain_queue(queue: WDFQUEUE, completion_status: NTSTATUS) {
+    if queue.is_null() {
+        return;
+    }
+    loop {
+        let mut request: WDFREQUEST = null_mut();
+        let status = unsafe {
+            call_unsafe_wdf_function_binding!(WdfIoQueueRetrieveNextRequest, queue, &mut request)
+        };
+        if !nt_success(status) {
+            break;
+        }
+        complete(request, completion_status, 0);
+    }
+}
+
+// 函数 drain_file_pending：取出指定文件对象在三个手动队列中的全部挂起请求并完成。
+unsafe fn drain_file_pending(
+    context: *mut ChildContext,
+    file: WDFFILEOBJECT,
+    completion_status: NTSTATUS,
+) {
+    for queue in unsafe {
+        [
+            (*context).pending_reads,
+            (*context).pending_writes,
+            (*context).pending_waits,
+        ]
+    } {
+        if queue.is_null() {
+            continue;
+        }
+        loop {
+            let mut request: WDFREQUEST = null_mut();
+            let status = unsafe {
+                call_unsafe_wdf_function_binding!(
+                    WdfIoQueueRetrieveRequestByFileObject,
+                    queue,
+                    file,
+                    &mut request,
+                )
+            };
+            if !nt_success(status) {
+                break;
+            }
+            complete(request, completion_status, 0);
+        }
+    }
+}
+
 // 函数 evt_child_cleanup：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_child_cleanup(object: WDFOBJECT) {
     unsafe {
+        abort_for_removal(object.cast());
         // 局部变量 context：保存名称、路径或文本配置值。
         let context = crate::get_child_context(object);
         crate::registry::PORTS.clear((*context).port, (*context).instance_id);

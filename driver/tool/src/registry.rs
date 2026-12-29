@@ -198,8 +198,8 @@ impl PortRegistry {
         unsafe { self.release() };
     }
 
-    /// 把端口切换为 Removing，并返回本次实例标识。
-    pub unsafe fn begin_remove(&self, port: u16) -> Result<u64, NTSTATUS> {
+    /// 把端口切换为 Removing，并返回本次实例标识及受引用保护的子 PDO。
+    pub unsafe fn begin_remove(&self, port: u16) -> Result<(u64, Option<ChildDeviceRef>), NTSTATUS> {
         if !(1..=MAX_PORTS as u16).contains(&port) {
             return Err(STATUS_INVALID_PARAMETER);
         }
@@ -211,12 +211,13 @@ impl PortRegistry {
         }
         record.state = PortState::Removing as u8;
         let instance_id = record.instance_id;
+        let child = unsafe { reference_child(record.child) };
         unsafe { self.release() };
-        Ok(instance_id)
+        Ok((instance_id, child))
     }
 
     /// 原子选取下一个尚未处于 Removing 的虚拟端口并切换为 Removing，用于批量清空全部虚拟串口。
-    pub unsafe fn begin_remove_next(&self) -> Option<(u16, u64)> {
+    pub unsafe fn begin_remove_next(&self) -> Option<(u16, u64, Option<ChildDeviceRef>)> {
         unsafe { self.acquire() };
         let ports = unsafe { &mut (*self.0.get()).ports };
         for port in 1..=MAX_PORTS as u16 {
@@ -224,8 +225,9 @@ impl PortRegistry {
             if record.state != PortState::Empty as u8 && record.state != PortState::Removing as u8 {
                 record.state = PortState::Removing as u8;
                 let instance_id = record.instance_id;
+                let child = unsafe { reference_child(record.child) };
                 unsafe { self.release() };
-                return Some((port, instance_id));
+                return Some((port, instance_id, child));
             }
         }
         unsafe { self.release() };
@@ -394,4 +396,28 @@ impl Drop for ChildListRef {
             )
         };
     }
+}
+
+pub struct ChildDeviceRef(pub WDFDEVICE);
+
+impl Drop for ChildDeviceRef {
+    fn drop(&mut self) {
+        unsafe {
+            call_unsafe_wdf_function_binding!(
+                WdfObjectDereferenceActual, self.0.cast(), null_mut(), 0, core::ptr::null(),
+            )
+        };
+    }
+}
+
+unsafe fn reference_child(child: WDFDEVICE) -> Option<ChildDeviceRef> {
+    if child.is_null() {
+        return None;
+    }
+    unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfObjectReferenceActual, child.cast(), null_mut(), 0, core::ptr::null(),
+        )
+    };
+    Some(ChildDeviceRef(child))
 }

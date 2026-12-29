@@ -9,6 +9,7 @@
 extern crate wdk_panic;
 
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use com_abi::virtual_port::{IOCTL_INTERNAL_PORT_READY, PORT_NAME_CHARS, parse_port_number};
 use wdk::{nt_success, println};
@@ -19,7 +20,7 @@ use wdk_sys::{
     PLUGPLAY_REGKEY_DEVICE, REG_DWORD, RTL_REGISTRY_SERVICES, STATUS_INVALID_PARAMETER,
     STATUS_SUCCESS, WDF_DRIVER_CONFIG, WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG,
     WDF_NO_OBJECT_ATTRIBUTES, WDF_PNPPOWER_EVENT_CALLBACKS, WDF_REQUEST_SEND_OPTIONS, WDFDEVICE,
-    WDFDEVICE_INIT, WDFDRIVER, WDFFILEOBJECT, WDFKEY, WDFOBJECT, WDFQUEUE, WDFREQUEST,
+    WDFDEVICE_INIT, WDFDRIVER, WDFKEY, WDFOBJECT, WDFQUEUE, WDFREQUEST,
     call_unsafe_wdf_function_binding,
 };
 
@@ -45,7 +46,7 @@ wdf_size_const!(WDF_REQUEST_SEND_OPTIONS_SIZE, WDF_REQUEST_SEND_OPTIONS);
 // 结构体 PortFdoContext：集中表达该模块中的相关数据和行为。
 pub struct PortFdoContext {
     port: u16,
-    map_created: u8,
+    map_created: AtomicU8,
 }
 com_support::declare_context_type!(PortFdoContext);
 
@@ -140,6 +141,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         Size: WDF_PNPPOWER_EVENT_CALLBACKS_SIZE,
         EvtDeviceSelfManagedIoInit: Some(evt_self_managed_io_start),
         EvtDeviceSelfManagedIoRestart: Some(evt_self_managed_io_start),
+        EvtDeviceSurpriseRemoval: Some(evt_device_surprise_removal),
         ..WDF_PNPPOWER_EVENT_CALLBACKS::default()
     };
     unsafe {
@@ -150,14 +152,14 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         );
     }
 
-    // 局部变量 file_config：保存当前请求、上下文或配置状态。
+    // 将 CREATE/CLEANUP/CLOSE 自动转发给下层总线 PDO，确保 PDO 跟踪打开状态并在关闭时取消挂起请求。
     let mut file_config = WDF_FILEOBJECT_CONFIG {
         Size: WDF_FILEOBJECT_CONFIG_SIZE,
-        EvtDeviceFileCreate: Some(evt_file_create),
-        EvtFileClose: Some(evt_file_close),
+        EvtDeviceFileCreate: None,
+        EvtFileClose: None,
         EvtFileCleanup: None,
         FileObjectClass: _WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCannotUseFsContexts,
-        AutoForwardCleanupClose: 1,
+        AutoForwardCleanupClose: _WDF_TRI_STATE::WdfTrue as i32,
     };
     unsafe {
         call_unsafe_wdf_function_binding!(
@@ -192,7 +194,7 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
         // 局部变量 context：保存名称、路径或文本配置值。
         let context = get_port_fdo_context(device as WDFOBJECT);
         (*context).port = port;
-        (*context).map_created = 0;
+        (*context).map_created = AtomicU8::new(0);
     }
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = unsafe { write_port_name(device, port) };
@@ -236,7 +238,11 @@ extern "C" fn evt_device_add(_driver: WDFDRIVER, mut device_init: *mut WDFDEVICE
     record_port_diagnostic("ComVirtualStage", 5);
 
     if nt_success(unsafe { write_serialcomm_map(device, port, &port_name) }) {
-        unsafe { (*get_port_fdo_context(device as WDFOBJECT)).map_created = 1 };
+        unsafe {
+            (*get_port_fdo_context(device as WDFOBJECT))
+                .map_created
+                .store(1, Ordering::Release);
+        }
     }
 
     // 局部变量 status：保存操作返回的状态码或结果。
@@ -366,13 +372,10 @@ fn create_forward_queue(device: WDFDEVICE) -> NTSTATUS {
     }
 }
 
-// 函数 evt_file_create：封装对应处理步骤，并集中管理其状态与错误边界。
-extern "C" fn evt_file_create(_device: WDFDEVICE, request: WDFREQUEST, _file: WDFFILEOBJECT) {
-    com_support::complete_request(request, STATUS_SUCCESS, 0);
+// 函数 evt_device_surprise_removal：设备意外移除时立刻清理 SERIALCOMM 映射，避免残留幽灵串口项。
+extern "C" fn evt_device_surprise_removal(device: WDFDEVICE) {
+    unsafe { cleanup_serialcomm_map(device) };
 }
-
-// 函数 evt_file_close：封装对应处理步骤，并集中管理其状态与错误边界。
-extern "C" fn evt_file_close(_file: WDFFILEOBJECT) {}
 
 // 函数 evt_forward_read：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_forward_read(queue: WDFQUEUE, request: WDFREQUEST, _length: usize) {
@@ -439,12 +442,15 @@ fn forward_device(device: WDFDEVICE, request: WDFREQUEST) {
 
 // 函数 evt_device_cleanup：封装对应处理步骤，并集中管理其状态与错误边界。
 extern "C" fn evt_device_cleanup(object: WDFOBJECT) {
+    unsafe { cleanup_serialcomm_map(object.cast()) };
+}
+
+// 函数 cleanup_serialcomm_map：幂等清理当前端口的 SERIALCOMM 映射。
+unsafe fn cleanup_serialcomm_map(device: WDFDEVICE) {
     unsafe {
-        // 局部变量 context：保存名称、路径或文本配置值。
-        let context = get_port_fdo_context(object);
-        if (*context).map_created != 0 {
-            // 局部变量 _：保存当前处理步骤所需的中间值。
-            let _ = remove_serialcomm_map(object.cast(), (*context).port);
+        let context = get_port_fdo_context(device as WDFOBJECT);
+        if (*context).map_created.swap(0, Ordering::AcqRel) != 0 {
+            let _ = remove_serialcomm_map(device, (*context).port);
         }
     }
 }
