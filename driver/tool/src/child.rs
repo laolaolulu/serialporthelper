@@ -3,16 +3,20 @@
 use core::cmp::min;
 use core::mem::size_of;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use com_abi::virtual_port::PORT_RX_CAPACITY;
 use wdk::{nt_success, println};
 use wdk_sys::{
-    _POOL_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, NTSTATUS,
+    _POOL_TYPE, _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, IRP_MJ_PNP,
+    IRP_MN_QUERY_BUS_INFORMATION, IRP_MN_QUERY_DEVICE_TEXT, IRP_MN_QUERY_RESOURCE_REQUIREMENTS,
+    IRP_MN_QUERY_RESOURCES, KEY_SET_VALUE, NTSTATUS, PASSIVE_LEVEL, PIRP, PLUGPLAY_REGKEY_DEVICE,
     PVOID, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_BUSY, STATUS_INVALID_DEVICE_REQUEST,
-    STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES, STATUS_SUCCESS, UNICODE_STRING,
-    WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER, WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG,
-    WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE, WDFDEVICE_INIT, WDFFILEOBJECT, WDFMEMORY,
-    WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK, call_unsafe_wdf_function_binding,
+    STATUS_INVALID_PARAMETER, STATUS_NO_MORE_ENTRIES, STATUS_SUCCESS,
+    WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER, WDF_DEVICE_PNP_CAPABILITIES,
+    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_OBJECT_ATTRIBUTES, WDFCHILDLIST, WDFDEVICE,
+    WDFDEVICE_INIT, WDFFILEOBJECT, WDFKEY, WDFMEMORY, WDFOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK,
+    call_unsafe_wdf_function_binding,
 };
 
 use crate::serial::*;
@@ -133,6 +137,29 @@ pub unsafe extern "C" fn evt_child_create(
     }
     unsafe { call_unsafe_wdf_function_binding!(WdfPdoInitSetDefaultLocale, child_init, 0x0409) };
 
+    // 在 PnP 创建 DevNode 后、Ports 类安装器(msports.dll)运行 DIF_INSTALLDEVICE 前预写 PortName，
+    // 让 msports.dll 直接采用指定端口号并生成对应的 FriendlyName，避免自动分配其他 COM 号。
+    let mut pnp_minors = [
+        IRP_MN_QUERY_DEVICE_TEXT as u8,
+        IRP_MN_QUERY_BUS_INFORMATION as u8,
+        IRP_MN_QUERY_RESOURCES as u8,
+        IRP_MN_QUERY_RESOURCE_REQUIREMENTS as u8,
+    ];
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceInitAssignWdmIrpPreprocessCallback,
+            child_init,
+            Some(evt_child_pnp_preprocess),
+            IRP_MJ_PNP as u8,
+            pnp_minors.as_mut_ptr(),
+            pnp_minors.len() as u32,
+        )
+    };
+    if !nt_success(status) {
+        record_child_failure(55, status);
+        return status;
+    }
+
     // 局部变量 file_config：保存当前请求、上下文或配置状态。
     let mut file_config = WDF_FILEOBJECT_CONFIG {
         Size: WDF_FILEOBJECT_CONFIG_SIZE,
@@ -182,6 +209,24 @@ pub unsafe extern "C" fn evt_child_create(
         record_child_failure(7, status);
         return status;
     }
+    // 使用全局唯一的实例 ID（COMVIRTUAL\PORT\COMn）并静默安装，保证设备实例路径固定可复用。
+    let mut pnp_caps = WDF_DEVICE_PNP_CAPABILITIES {
+        Size: size_of::<WDF_DEVICE_PNP_CAPABILITIES>() as u32,
+        LockSupported: _WDF_TRI_STATE::WdfUseDefault,
+        EjectSupported: _WDF_TRI_STATE::WdfUseDefault,
+        Removable: _WDF_TRI_STATE::WdfUseDefault,
+        DockDevice: _WDF_TRI_STATE::WdfUseDefault,
+        UniqueID: _WDF_TRI_STATE::WdfTrue,
+        SilentInstall: _WDF_TRI_STATE::WdfTrue,
+        SurpriseRemovalOK: _WDF_TRI_STATE::WdfUseDefault,
+        HardwareDisabled: _WDF_TRI_STATE::WdfUseDefault,
+        NoDisplayInUI: _WDF_TRI_STATE::WdfUseDefault,
+        Address: u32::MAX,
+        UINumber: u32::MAX,
+    };
+    unsafe {
+        call_unsafe_wdf_function_binding!(WdfDeviceSetPnpCapabilities, device, &mut pnp_caps);
+    }
     // 局部变量 status：保存操作返回的状态码或结果。
     let status = create_queues(device);
     if !nt_success(status) {
@@ -205,6 +250,94 @@ pub unsafe extern "C" fn evt_child_create(
 fn record_child_failure(stage: u32, status: NTSTATUS) {
     crate::record_bus_diagnostic("ComToolChildStage", stage);
     crate::record_bus_diagnostic("ComToolChildStatus", status as u32);
+}
+
+/// 拦截子 PDO 的早期 PnP 查询 IRP，在类安装器运行前向硬件键预写 `PortName`。
+// 函数 evt_child_pnp_preprocess：封装对应处理步骤，并集中管理其状态与错误边界。
+unsafe extern "C" fn evt_child_pnp_preprocess(device: WDFDEVICE, irp: PIRP) -> NTSTATUS {
+    if !device.is_null() && !irp.is_null() {
+        let irql = unsafe { wdk_sys::ntddk::KeGetCurrentIrql() };
+        if irql == PASSIVE_LEVEL as u8 {
+            let context = unsafe { crate::get_child_context(device as WDFOBJECT) };
+            let port = unsafe { (*context).port };
+            if port != 0 && unsafe { (*context).port_name_seeded.load(Ordering::Acquire) } == 0 {
+                let stack = unsafe {
+                    (*irp)
+                        .Tail
+                        .Overlay
+                        .__bindgen_anon_2
+                        .__bindgen_anon_1
+                        .CurrentStackLocation
+                };
+                let minor = if stack.is_null() {
+                    0xFF
+                } else {
+                    unsafe { (*stack).MinorFunction }
+                };
+                let status = unsafe { seed_pdo_port_name(device, port) };
+                crate::record_bus_diagnostic("ComToolPdoPortNameMinor", minor as u32);
+                crate::record_bus_diagnostic("ComToolPdoPortNameStatus", status as u32);
+                if nt_success(status) {
+                    unsafe { (*context).port_name_seeded.store(1, Ordering::Release) };
+                }
+            }
+        }
+        unsafe { io_skip_current_irp_stack_location(irp) };
+    }
+    unsafe { call_unsafe_wdf_function_binding!(WdfDeviceWdmDispatchPreprocessedIrp, device, irp) }
+}
+
+/// 等价于 WDM 宏 `IoSkipCurrentIrpStackLocation`，把未截留的 IRP 交还 KMDF 默认分发。
+// 函数 io_skip_current_irp_stack_location：封装对应处理步骤，并集中管理其状态与错误边界。
+unsafe fn io_skip_current_irp_stack_location(irp: PIRP) {
+    unsafe {
+        (*irp).CurrentLocation += 1;
+        (*irp)
+            .Tail
+            .Overlay
+            .__bindgen_anon_2
+            .__bindgen_anon_1
+            .CurrentStackLocation = (*irp)
+            .Tail
+            .Overlay
+            .__bindgen_anon_2
+            .__bindgen_anon_1
+            .CurrentStackLocation
+            .add(1);
+    }
+}
+
+/// 向子 PDO 对应的 `Device Parameters` 键写入指定 `PortName`。
+// 函数 seed_pdo_port_name：编码或写入目标数据结构。
+unsafe fn seed_pdo_port_name(device: WDFDEVICE, port: u16) -> NTSTATUS {
+    let mut key: WDFKEY = null_mut();
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfDeviceOpenRegistryKey,
+            device,
+            PLUGPLAY_REGKEY_DEVICE,
+            KEY_SET_VALUE,
+            WDF_NO_OBJECT_ATTRIBUTES,
+            &mut key,
+        )
+    };
+    if !nt_success(status) {
+        return status;
+    }
+    let value_buffer = com_support::wide_null("PortName");
+    let mut value_name = com_support::unicode_string(&value_buffer);
+    let port_name = com_abi::virtual_port::format_port_number(port);
+    let mut value = com_support::unicode_string(&port_name);
+    let status = unsafe {
+        call_unsafe_wdf_function_binding!(
+            WdfRegistryAssignUnicodeString,
+            key,
+            &mut value_name,
+            &mut value,
+        )
+    };
+    unsafe { call_unsafe_wdf_function_binding!(WdfRegistryClose, key) };
+    status
 }
 
 // 函数 evt_child_file_create：封装对应处理步骤，并集中管理其状态与错误边界。
@@ -276,6 +409,7 @@ unsafe fn initialize_context(device: WDFDEVICE, port: u16, instance_id: u64) -> 
     let context = unsafe { crate::get_child_context(device as WDFOBJECT) };
     unsafe {
         (*context).port = port;
+        (*context).port_name_seeded = AtomicU8::new(0);
         (*context).instance_id = instance_id;
         (*context).rx_memory = memory;
         (*context).rx_buffer = buffer.cast();

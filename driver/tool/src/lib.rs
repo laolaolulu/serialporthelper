@@ -15,7 +15,7 @@ mod serial;
 extern crate wdk_panic;
 
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use wdk::{nt_success, println};
 use wdk_sys::{
@@ -39,6 +39,7 @@ static DEVICE_ADD_COUNT: AtomicU32 = AtomicU32::new(0);
 // 结构体 ChildContext：集中表达该模块中的相关数据和行为。
 pub struct ChildContext {
     pub port: u16,
+    pub port_name_seeded: AtomicU8,
     pub instance_id: u64,
     pub rx_memory: WDFMEMORY,
     pub rx_buffer: *mut u8,
